@@ -72,15 +72,24 @@ def on_ui_tabs():
                 html_info= res.html_log
                 deforum_gallery = res.gallery
 
-                # Video preview: compact control below the output area; the video lives in its own area (hidden when closed).
-                with gr.Row(variant='compact', elem_id='deforum_video_controls', elem_classes=['neo-row', 'neo-video-controls']):
-                    btn = gr.Button("Show video", elem_id='deforum_show_video_btn', elem_classes=['neo-btn', 'neo-btn-compact'],
-                                    variant='secondary', scale=0, min_width=0)
-                    close_btn = gr.Button("Close", elem_id='deforum_close_video_btn', elem_classes=['neo-btn', 'neo-btn-compact'],
-                                          variant='secondary', visible=False, scale=0, min_width=0)
-                    components['btn'] = btn
-                i1 = gr.HTML(None, elem_id='deforum_video_area', elem_classes=['neo-video-area'], visible=False)
+                # Single preview viewport. Forge's create_output_panel() builds, inside Column #deforum_results_panel:
+                #   Group #deforum_gallery_container -> [Gallery #deforum_gallery, hidden Video #deforum_player]
+                #   Row .image-buttons, hidden File, Group -> [infotext, html_log #html_log_deforum, ...]
+                # Re-entering those existing containers adds the video HTML to the SAME Group as the Gallery (the viewport)
+                # and the Show/Update/Close row to the same Column; style.css orders the row between preview and report.
+                # Forge core is untouched; the native Gallery and its utility buttons stay as they are.
+                gallery_container = deforum_gallery.parent
+                results_panel = gallery_container.parent
+                with gallery_container:
+                    i1 = gr.HTML(None, elem_id='deforum_video_area', elem_classes=['neo-video-area'], visible=False)
                 components['i1'] = i1
+                with results_panel:
+                    with gr.Row(variant='compact', elem_id='deforum_video_controls', elem_classes=['neo-row', 'neo-video-controls']):
+                        btn = gr.Button("Show video", elem_id='deforum_show_video_btn', elem_classes=['neo-btn', 'neo-btn-compact'],
+                                        variant='secondary', scale=0, min_width=0)
+                        close_btn = gr.Button("Close", elem_id='deforum_close_video_btn', elem_classes=['neo-btn', 'neo-btn-compact'],
+                                              variant='secondary', visible=False, scale=0, min_width=0)
+                components['btn'] = btn
 
                 def show_vid():  # Show video button related func
                     from .run_deforum import last_vid_data  # get latest vid preview data (this import needs to stay inside the function!)

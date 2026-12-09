@@ -88,33 +88,44 @@ Contact the authors: https://deforum.github.io/
 	--neo-radius-control: 8px;
 	--neo-radius-panel: 10px;
 	--neo-col-min: 220px;
-	/* Synth Console palette */
-	--neo-bg-app: #09090E;
-	--neo-bg-panel: #11111F;
-	--neo-bg-raised: #17171F;
-	--neo-bg-inset: #0D0D18;
+	/* Synth Console palette: one dark-violet hierarchy (app < panel < raised < inset < hover); no pure black anywhere */
+	--neo-bg-app: #100E1B;
+	--neo-bg-panel: #171426;
+	--neo-bg-raised: #201B31;
+	--neo-bg-inset: #29243B;
+	--neo-bg-hover: #393149;
 	--neo-accent: #2EE6FF;
 	--neo-accent-2: #A58AF8;
-	--neo-on-accent: #09090E;
-	--neo-text: #E6E6F0;
-	--neo-text-subdued: #9C9CB4;
-	--neo-border: #26263A;
+	--neo-on-accent: #100E1B;
+	--neo-text: #ECE9F7;
+	--neo-text-subdued: #A9A3C2;
+	--neo-border: #3F3857;
+	--neo-border-soft: #2F2946;
+	--neo-viewport-bg: var(--neo-bg-inset);
+	--neo-report-h: 136px;
 
 	/* Map the palette onto Gradio theme variables, scoped to this extension only */
 	--body-text-color: var(--neo-text);
 	--body-text-color-subdued: var(--neo-text-subdued);
 	--background-fill-primary: var(--neo-bg-panel);
-	--background-fill-secondary: var(--neo-bg-app);
+	--background-fill-secondary: var(--neo-bg-raised);
 	--block-background-fill: var(--neo-bg-panel);
-	--panel-background-fill: var(--neo-bg-panel);
+	--panel-background-fill: var(--neo-bg-raised);
+	--block-label-background-fill: var(--neo-bg-raised);
+	--block-title-background-fill: var(--neo-bg-raised);
+	--table-even-background-fill: var(--neo-bg-panel);
+	--table-odd-background-fill: var(--neo-bg-raised);
+	--table-row-focus: var(--neo-bg-hover);
+	--color-accent-soft: var(--neo-bg-hover);
+	--border-color-accent: var(--neo-accent-2);
 	--block-border-color: var(--neo-border);
 	--border-color-primary: var(--neo-border);
 	--input-background-fill: var(--neo-bg-inset);
 	--input-background-fill-focus: var(--neo-bg-inset);
 	--input-border-color: var(--neo-border);
 	--input-border-color-focus: var(--neo-accent);
-	--button-secondary-background-fill: var(--neo-bg-raised);
-	--button-secondary-background-fill-hover: var(--neo-bg-raised);
+	--button-secondary-background-fill: var(--neo-bg-inset);
+	--button-secondary-background-fill-hover: var(--neo-bg-hover);
 	--button-secondary-border-color: var(--neo-border);
 	--button-secondary-border-color-hover: var(--neo-accent-2);
 	--button-secondary-text-color: var(--neo-text);
@@ -123,6 +134,8 @@ Contact the authors: https://deforum.github.io/
 	--button-primary-border-color: var(--neo-accent);
 	--button-primary-text-color: var(--neo-on-accent);
 	--checkbox-background-color: var(--neo-bg-inset);
+	--checkbox-background-color-hover: var(--neo-bg-hover);
+	--checkbox-background-color-focus: var(--neo-bg-hover);
 	--checkbox-background-color-selected: var(--neo-accent-2);
 	--checkbox-border-color: var(--neo-border);
 	--checkbox-border-color-selected: var(--neo-accent-2);
@@ -220,28 +233,71 @@ Contact the authors: https://deforum.github.io/
 	z-index: 1;
 }
 
-/* Stable 16:9 gallery viewport: the block keeps its ratio whatever the media size; Gradio's preview/grid layers are
-   absolutely positioned inside it and images are contained, never cropped. */
-#tab_deforum_interface #deforum_gallery {
+/* Single preview viewport. Forge's Group #deforum_gallery_container holds the Gallery and (added by ui_right.py) the video
+   HTML. The Group is the fixed 16:9 box; the Gradio .styler wrapper fills it and both children are stacked in it, so Image,
+   Video and the empty fallback share the same geometry. The Gallery is only hidden (never removed) while the video is open. */
+#tab_deforum_interface #deforum_gallery_container {
 	position: relative;
-	height: auto !important;
-	min-height: 0 !important;
-	max-height: none !important;
 	aspect-ratio: 16 / 9;
 	overflow: hidden;
+	background: var(--neo-viewport-bg);
+	border-radius: var(--neo-radius-panel);
+}
+#tab_deforum_interface #deforum_gallery_container > .styler {
+	position: absolute;
+	inset: 0;
+	background: var(--neo-viewport-bg);
+}
+#tab_deforum_interface #deforum_gallery,
+#tab_deforum_interface #deforum_video_area {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100% !important;
+	min-height: 0 !important;
+	max-height: none !important;
+	margin: 0;
+	box-sizing: border-box;
+	background: var(--neo-viewport-bg);
 }
 #tab_deforum_interface #deforum_gallery img {
 	object-fit: contain !important;
 }
+#tab_deforum_interface #deforum_gallery_container:has(#deforum_video_area:not(.hidden)) #deforum_gallery {
+	visibility: hidden;
+}
+#tab_deforum_interface #deforum_gallery_container:has(#deforum_video_area:not(.hidden)) #deforum_video_area {
+	z-index: 2;
+}
 
-/* Reserved Generation Report area: the existing legacy info block keeps a fixed geometry (scrolls inside it) so the
-   layout does not jump whether or not content is present. PATCH 1.008 will fill it with the compact report. */
+/* Right column order inside Forge's #deforum_results_panel (a flex column): preview, utility buttons, video controls
+   (added last in DOM, default order), then the report group. Only the report group is moved, by one step. */
+#tab_deforum_interface #deforum_results_panel > :has(#html_log_deforum) {
+	order: 1;
+}
+
+/* Generation Report slot: fixed height directly below the preview and its controls. The legacy info (and any error/traceback
+   returned through html_info) scrolls inside it, so success or failure never changes the page geometry. */
 #tab_deforum_interface #html_log_deforum {
-	height: 168px;
-	min-height: 168px;
-	max-height: 168px;
-	overflow-y: auto;
+	height: var(--neo-report-h);
+	min-height: var(--neo-report-h);
+	max-height: var(--neo-report-h);
+	overflow: auto;
 	box-sizing: border-box;
+	padding: var(--neo-space-2) var(--neo-space-3);
+	background: var(--neo-bg-raised);
+	border: 1px solid var(--neo-border-soft);
+	border-radius: var(--neo-radius-panel);
+	overflow-wrap: anywhere;
+}
+#tab_deforum_interface #html_log_deforum pre {
+	white-space: pre-wrap;
+	max-width: 100%;
+	margin: 0;
+}
+#tab_deforum_interface #html_log_deforum .performance,
+#tab_deforum_interface #html_log_deforum .performance p {
+	color: var(--neo-text-subdued);
 }
 
 /* Global identity row: name + version left, "Show more info" right, both vertically centered */
@@ -353,22 +409,30 @@ Contact the authors: https://deforum.github.io/
 	overflow-wrap: anywhere;
 }
 
-/* Video preview area (below the output gallery): fixed 16:9 viewport, video contained (letterboxed), never cropped */
-#tab_deforum_interface .neo-video-controls { justify-content: flex-start; }
+/* Video controls: compact row directly under the preview. The video is letterboxed (contain) on the palette, never cropped. */
+#tab_deforum_interface .neo-video-controls { justify-content: flex-start; margin-top: var(--neo-space-2); }
 #tab_deforum_interface .neo-video-area {
-	border-radius: var(--neo-radius-panel);
 	overflow: hidden;
-	margin-bottom: var(--neo-space-2);
-	aspect-ratio: 16 / 9;
-	background: #000;
+	padding: 0;
+	border: 0;
 }
 #tab_deforum_interface .neo-video-area > *,
-#tab_deforum_interface .neo-video-area .prose { width: 100%; height: 100%; margin: 0; padding: 0; }
-#tab_deforum_interface .neo-video-area video { display: block; width: 100%; max-width: 100%; height: 100%; object-fit: contain; }
+#tab_deforum_interface .neo-video-area .prose,
+#tab_deforum_interface .neo-video-area .wrap { width: 100%; height: 100%; margin: 0; padding: 0; background: transparent; }
+#tab_deforum_interface .neo-video-area video {
+	display: block;
+	width: 100%;
+	max-width: 100%;
+	height: 100%;
+	object-fit: contain;
+	background: var(--neo-viewport-bg);
+}
 #tab_deforum_interface .neo-video-empty { margin: var(--neo-space-3); color: var(--body-text-color-subdued); }
 
 /* Unified control geometry (all main tabs): 40 px buttons, single-line text/number inputs and selects.
-   Icon-only utility buttons (.tool, gallery and file widgets) are excluded; sliders keep their native number box. */
+   Icon-only utility buttons (.tool, gallery and file widgets) are excluded; sliders keep their native number box.
+   Gradio 4.40 Dropdown: div.wrap (border + fill) > div.wrap-inner (padding) > div.secondary-wrap > input[role=listbox] + .icon-wrap,
+   so the OUTER .wrap is sized and the inner layers are neutralised. Multiselect (has .token) may grow instead of clipping. */
 #tab_deforum_interface :is(button.primary, button.secondary, button.stop):not(.tool, .tool-button, .gradio-gallery *) {
 	height: var(--neo-control-h);
 	min-height: var(--neo-control-h);
@@ -384,16 +448,39 @@ Contact the authors: https://deforum.github.io/
 	min-height: var(--neo-control-h);
 	box-sizing: border-box;
 }
-#tab_deforum_interface input[role="listbox"] {
-	height: var(--neo-control-h);
-	min-height: var(--neo-control-h);
+#tab_deforum_interface .wrap:has(> .wrap-inner > .secondary-wrap) {
 	box-sizing: border-box;
+	min-height: var(--neo-control-h);
+	border-radius: var(--neo-radius-control);
+}
+#tab_deforum_interface .wrap:has(> .wrap-inner > .secondary-wrap):not(:has(.token)) {
+	height: var(--neo-control-h);
 }
 #tab_deforum_interface .wrap-inner:has(> .secondary-wrap) {
-	min-height: var(--neo-control-h);
 	box-sizing: border-box;
+	min-height: calc(var(--neo-control-h) - 2px);
+	height: 100%;
+	padding-top: 0;
+	padding-bottom: 0;
 	align-items: center;
 }
+#tab_deforum_interface .secondary-wrap > input[role="listbox"] {
+	box-sizing: border-box;
+	height: calc(var(--neo-control-h) - 2px);
+	min-height: 0;
+	margin-top: 0;
+	margin-bottom: 0;
+}
+/* Slider numeric box: same height as every other input, one width (matches the Width/Height number fields) */
+#tab_deforum_interface .gradio-slider input[type="number"] {
+	box-sizing: border-box;
+	height: var(--neo-control-h);
+	min-height: var(--neo-control-h);
+	width: 104px;
+	min-width: 104px;
+	border-radius: var(--neo-radius-control);
+}
+#tab_deforum_interface input[type="range"] { background-color: var(--neo-bg-hover); }
 
 /* Textareas: multiline stays multiline (text from the top, vertical resize only), never below one control height */
 #tab_deforum_interface textarea {
