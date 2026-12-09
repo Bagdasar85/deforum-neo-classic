@@ -33,6 +33,7 @@ objects), so no defensive copy is made. Callers that cannot guarantee this must 
 import os
 import queue
 import threading
+import time
 from io import BytesIO
 
 import cv2
@@ -63,6 +64,9 @@ class AsyncPngWriter:
         self._errors = []           # list of (path, exception)
         self._closed = False
         self._shutdown_done = False
+        self._putting = 0           # accepted submissions that have not yet finished their queue.put()
+        self._stops_sent = 0        # stop signals already inserted (never exceeds the worker count)
+        self._shutdown_lock = threading.Lock()  # serialises concurrent shutdown() callers
         self._workers = []
         for n in range(num_workers):
             t = threading.Thread(target=self._worker_loop, name=f"deforum-png-writer-{n}", daemon=True)
@@ -114,18 +118,41 @@ class AsyncPngWriter:
     def shutdown(self, timeout=None):
         """Stop accepting work, let accepted writes finish and join the workers. Idempotent.
 
-        Returns True if all worker threads have exited.
+        ``timeout`` is one total deadline (``time.monotonic``) covering: waiting for in-flight submissions, inserting
+        the stop signals and joining the workers. Returns True only if every worker thread has exited; on timeout it
+        returns False and a later call continues where this one stopped (stop signals are never duplicated).
         """
+        deadline = None if timeout is None else time.monotonic() + timeout
+
+        def remaining():
+            return None if deadline is None else max(0.0, deadline - time.monotonic())
+
         with self._cond:
-            self._closed = True
-            first_call = not self._shutdown_done
-            self._shutdown_done = True
-        if first_call:
-            for _ in self._workers:
-                self._queue.put(None)  # one sentinel per worker; blocks only while the queue is full of real work
-        for t in self._workers:
-            t.join(timeout)
-        return not any(t.is_alive() for t in self._workers)
+            if self._shutdown_done:
+                return True
+            self._closed = True  # from now on no new submission is accepted
+            # submissions accepted earlier may still be blocked in queue.put(): they must land before the stop signals
+            if not self._cond.wait_for(lambda: self._putting == 0, remaining()):
+                return False
+
+        if not self._shutdown_lock.acquire(timeout=-1 if deadline is None else remaining()):
+            return False
+        try:
+            while self._stops_sent < len(self._workers):
+                try:
+                    self._queue.put(None, timeout=remaining())
+                except queue.Full:
+                    return False
+                self._stops_sent += 1
+            for t in self._workers:
+                t.join(remaining())
+            if any(t.is_alive() for t in self._workers):
+                return False
+            with self._cond:
+                self._shutdown_done = True
+            return True
+        finally:
+            self._shutdown_lock.release()
 
     # ------------------------------------------------------------------ internals
 
@@ -138,11 +165,16 @@ class AsyncPngWriter:
             self._next_seq += 1
             seq = self._next_seq
             self._pending.add(seq)
+            self._putting += 1
         try:
             self._queue.put((seq,) + task)  # blocks while the queue is full (backpressure)
         except BaseException:
             self._finish(seq, None, None)
             raise
+        finally:
+            with self._cond:
+                self._putting -= 1
+                self._cond.notify_all()
 
     def _raise_if_failed_locked(self):
         if not self._errors:

@@ -333,6 +333,138 @@ def test_shutdown_joins_workers_drains_accepted_and_is_idempotent(tmp_path):
     assert w.shutdown(5) is True  # second call is harmless
 
 
+class _Gated(apw.AsyncPngWriter):
+    """Writer whose workers block inside _write until ``gate`` is set; ``started`` counts workers inside _write."""
+
+    def __init__(self, *a, **k):
+        self.gate = threading.Event()
+        self.started = threading.Semaphore(0)
+        super().__init__(*a, **k)
+
+    def _write(self, kind, image, path):
+        self.started.release()
+        self.gate.wait(20)
+        return super()._write(kind, image, path)
+
+
+def _wait_for(cond, timeout=5):
+    deadline = time.monotonic() + timeout
+    while not cond() and time.monotonic() < deadline:
+        time.sleep(0.005)
+    return cond()
+
+
+def _stops_in_queue(w):
+    return sum(1 for item in list(w._queue.queue) if item is None)
+
+
+def test_shutdown_full_queue_blocked_worker_times_out_then_completes(tmp_path):
+    w = _Gated()
+    try:
+        total = apw.NUM_WORKERS + apw.QUEUE_CAPACITY
+        for i in range(apw.NUM_WORKERS):
+            w.submit_cv2(cv2_image(i, size=(8, 8)), str(tmp_path / f"{i:03}.png"))
+        for _ in range(apw.NUM_WORKERS):
+            assert w.started.acquire(timeout=5)  # both workers are now stuck inside _write
+        for i in range(apw.NUM_WORKERS, total):
+            w.submit_cv2(cv2_image(i, size=(8, 8)), str(tmp_path / f"{i:03}.png"))
+        assert w._queue.full()
+        t0 = time.monotonic()
+        assert w.shutdown(0.3) is False  # cannot even insert the stop signals; must not block forever
+        assert time.monotonic() - t0 < 1.5
+        assert _stops_in_queue(w) == 0
+        with pytest.raises(apw.AsyncPngWriteError):
+            w.submit_cv2(cv2_image(0), str(tmp_path / "late.png"))  # closed immediately
+        w.gate.set()
+        assert w.shutdown(15) is True
+        assert writer_threads() == []
+        assert sorted(os.listdir(tmp_path)) == [f"{i:03}.png" for i in range(total)]
+        w.raise_if_failed()
+    finally:
+        w.gate.set()
+        w.shutdown(15)
+
+
+def test_shutdown_timeout_is_one_total_deadline(tmp_path):
+    w = _Gated()
+    try:
+        for i in range(apw.NUM_WORKERS):
+            w.submit_cv2(cv2_image(i, size=(8, 8)), str(tmp_path / f"{i}.png"))
+        for _ in range(apw.NUM_WORKERS):
+            assert w.started.acquire(timeout=5)
+        timeout = 0.4
+        t0 = time.monotonic()
+        assert w.shutdown(timeout) is False
+        elapsed = time.monotonic() - t0
+        assert elapsed >= timeout * 0.9
+        assert elapsed < timeout * 1.6  # per-thread timeouts would give ~ timeout * NUM_WORKERS (0.8)
+        w.gate.set()
+        assert w.shutdown(15) is True
+        assert len(os.listdir(tmp_path)) == apw.NUM_WORKERS
+    finally:
+        w.gate.set()
+        w.shutdown(15)
+
+
+def test_shutdown_does_not_strand_submission_blocked_in_put(tmp_path):
+    w = _Gated(num_workers=1, queue_capacity=1)
+    result = {}
+    try:
+        w.submit_cv2(cv2_image(0, size=(8, 8)), str(tmp_path / "0.png"))
+        assert w.started.acquire(timeout=5)  # the worker holds frame 0
+        w.submit_cv2(cv2_image(1, size=(8, 8)), str(tmp_path / "1.png"))  # fills the queue
+
+        def producer():
+            try:
+                w.submit_cv2(cv2_image(2, size=(8, 8)), str(tmp_path / "2.png"))  # blocks in queue.put
+                result["submit"] = "accepted"
+            except apw.AsyncPngWriteError:
+                result["submit"] = "rejected"
+
+        p = threading.Thread(target=producer)
+        p.start()
+        assert _wait_for(lambda: w.snapshot() == 3 and w._putting == 1)  # accepted, blocked in put()
+        s = threading.Thread(target=lambda: result.update(shutdown=w.shutdown(15)))
+        s.start()
+        assert _wait_for(lambda: w._closed)
+        time.sleep(0.1)
+        assert s.is_alive() and "shutdown" not in result  # shutdown waits for the in-flight submission
+        assert _stops_in_queue(w) == 0  # no stop signal overtook it
+        w.gate.set()
+        p.join(15)
+        s.join(15)
+        assert not p.is_alive() and not s.is_alive()
+        assert result == {"submit": "accepted", "shutdown": True}
+        assert sorted(os.listdir(tmp_path)) == ["0.png", "1.png", "2.png"]
+        w.raise_if_failed()
+        assert w._queue.empty()
+    finally:
+        w.gate.set()
+        w.shutdown(15)
+
+
+def test_repeated_shutdown_after_timeout_does_not_duplicate_stop_signals(tmp_path):
+    w = _Gated()
+    try:
+        for i in range(apw.NUM_WORKERS):
+            w.submit_cv2(cv2_image(i, size=(8, 8)), str(tmp_path / f"{i}.png"))
+        for _ in range(apw.NUM_WORKERS):
+            assert w.started.acquire(timeout=5)
+        for _ in range(4):
+            assert w.shutdown(0.05) is False  # never falsely reports completion
+            assert w._shutdown_done is False
+            assert _stops_in_queue(w) == apw.NUM_WORKERS
+            assert w._stops_sent == apw.NUM_WORKERS
+        w.gate.set()
+        assert w.shutdown(15) is True
+        assert w._shutdown_done is True
+        assert w._stops_sent == apw.NUM_WORKERS
+        assert w.shutdown(1) is True
+    finally:
+        w.gate.set()
+        w.shutdown(15)
+
+
 def test_repeated_writer_lifecycle(tmp_path):
     for run in range(5):
         w = apw.AsyncPngWriter()
