@@ -41,10 +41,6 @@ Contact the authors: https://deforum.github.io/
 	display: none !important;
 }
 
-#main_top_info_accord .label-wrap {
-	gap:2px;
-	padding: 0.5rem; 
-}
 #tab_deforum_interface #controlnet_not_found_html_msg, #tab_deforum_interface #depth_warp_msg_html {
 	color: Tomato;
 }
@@ -64,10 +60,6 @@ Contact the authors: https://deforum.github.io/
 	gap:4px !important;
 }
 
-#tab_deforum_interface #main_top_info_accord {
-	padding: 1px; 
-}
-
 #add_soundtrack .svelte-1p9xokt {
 	padding: 2.25px;
 }
@@ -82,6 +74,142 @@ Contact the authors: https://deforum.github.io/
   max-height: 60px;
 }
 
-/* Paste & Load: one-line button, same height as the Settings File input, aligned to the input's bottom edge */
-#deforum_settings_row { align-items: flex-end; }
-#deforum_paste_load_btn { height: 42px; min-height: 42px; max-height: 42px; padding: 0 14px; white-space: nowrap; flex: 0 0 auto; }
+/* ==========================================================================================================
+   Neo Classic visual system. Everything below is scoped to #tab_deforum_interface and dedicated .neo-* classes
+   (set through elem_id/elem_classes). Colors come from the active Forge/Gradio theme variables only.
+   ========================================================================================================== */
+#tab_deforum_interface {
+	--neo-space-1: 4px;
+	--neo-space-2: 8px;
+	--neo-space-3: 12px;
+	--neo-space-4: 16px;
+	--neo-space-5: 24px;
+	--neo-control-h: 40px;
+	--neo-radius-control: 8px;
+	--neo-radius-panel: 10px;
+	--neo-col-min: 220px;
+}
+
+/* Global identity row: name + version left, "Show more info" right, both vertically centered */
+#tab_deforum_interface .neo-identity-row {
+	display: flex !important;
+	flex-wrap: nowrap !important;
+	align-items: center !important;
+	justify-content: space-between !important;
+	gap: var(--neo-space-3);
+	padding: var(--neo-space-1) var(--neo-space-1) var(--neo-space-2);
+	margin: 0;
+}
+#tab_deforum_interface .neo-identity-title {
+	flex: 1 1 auto !important;
+	min-width: 0 !important;
+	padding: 0 !important;
+	border: 0 !important;
+	background: none !important;
+}
+#tab_deforum_interface .neo-identity-text {
+	display: flex;
+	align-items: baseline;
+	gap: var(--neo-space-2);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+#tab_deforum_interface .neo-identity-name {
+	font-size: 1.05rem;
+	font-weight: 600;
+	color: var(--body-text-color);
+}
+#tab_deforum_interface .neo-identity-version {
+	font-size: 0.85rem;
+	color: var(--body-text-color-subdued);
+}
+#tab_deforum_interface .neo-identity-info {
+	flex: 0 0 auto !important;
+	width: auto !important;
+	min-width: 0 !important;
+	margin-left: auto;
+	padding: 0 !important;
+	border: 0 !important;
+	background: none !important;
+	justify-content: flex-end;
+}
+
+/* Rows: equal-width cells that wrap/stack deliberately instead of shrinking below a usable width */
+#tab_deforum_interface .neo-row {
+	display: flex !important;
+	flex-wrap: wrap !important;
+	align-items: flex-start;
+	gap: var(--neo-space-2) var(--neo-space-3) !important;
+	margin-bottom: var(--neo-space-2);
+}
+#tab_deforum_interface .neo-row > .neo-cell {
+	flex: 1 1 var(--neo-col-min) !important;
+	min-width: 0 !important;
+	box-sizing: border-box;
+}
+#tab_deforum_interface .neo-row-full > .neo-cell { flex-basis: 100% !important; }
+#tab_deforum_interface .neo-row-seed,
+#tab_deforum_interface .neo-row-settings { align-items: flex-end; }
+#tab_deforum_interface .neo-row-seed > .neo-cell { flex: 1 1 160px !important; }
+#tab_deforum_interface .neo-row-settings > .neo-cell { flex: 1 1 200px !important; }
+
+/* Control geometry: one height and one corner rule for text-like inputs and buttons */
+#tab_deforum_interface .neo-cell input[type="text"],
+#tab_deforum_interface .neo-cell:not(.neo-slider) input[type="number"] {
+	height: var(--neo-control-h);
+	min-height: var(--neo-control-h);
+	box-sizing: border-box;
+	border-radius: var(--neo-radius-control);
+}
+#tab_deforum_interface .neo-path-field input[type="text"],
+#tab_deforum_interface .neo-path-field textarea {
+	text-overflow: ellipsis;
+}
+#tab_deforum_interface .neo-btn {
+	height: var(--neo-control-h);
+	min-height: var(--neo-control-h);
+	max-height: var(--neo-control-h);
+	padding: 0 var(--neo-space-4);
+	border-radius: var(--neo-radius-control);
+	line-height: 1;
+	white-space: nowrap;
+	box-sizing: border-box;
+}
+#tab_deforum_interface .neo-row > .neo-btn { flex: 1 1 auto !important; min-width: 0 !important; }
+#tab_deforum_interface .neo-row > .neo-btn-compact {
+	flex: 0 0 auto !important;
+	width: auto !important;
+	padding: 0 var(--neo-space-3);
+}
+
+/* Panels and notes */
+#tab_deforum_interface .neo-panel {
+	border-radius: var(--neo-radius-panel);
+	margin-top: var(--neo-space-2);
+}
+#tab_deforum_interface .neo-note {
+	padding: 0 !important;
+	margin-bottom: var(--neo-space-2);
+}
+#tab_deforum_interface .neo-note small {
+	display: block;
+	line-height: 1.45;
+	color: var(--body-text-color-subdued);
+	overflow-wrap: anywhere;
+}
+
+/* Video preview area (below the output gallery) */
+#tab_deforum_interface .neo-video-controls { justify-content: flex-start; }
+#tab_deforum_interface .neo-video-area {
+	border-radius: var(--neo-radius-panel);
+	overflow: hidden;
+	margin-bottom: var(--neo-space-2);
+}
+#tab_deforum_interface .neo-video-area video { display: block; width: 100%; max-width: 100%; height: auto; }
+#tab_deforum_interface .neo-video-empty { margin: var(--neo-space-3); color: var(--body-text-color-subdued); }
+
+@media (max-width: 720px) {
+	#tab_deforum_interface .neo-row > .neo-cell { flex-basis: 100% !important; }
+	#tab_deforum_interface .neo-row-seed > .neo-cell { flex-basis: 140px !important; }
+}

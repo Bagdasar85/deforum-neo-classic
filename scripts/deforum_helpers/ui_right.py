@@ -20,7 +20,6 @@ from modules.ui import create_output_panel, wrap_gradio_call
 from modules.call_queue import wrap_gradio_gpu_call
 from .run_deforum import run_deforum
 from .settings import save_settings, load_all_settings, load_video_settings, get_default_settings_path, update_settings_path
-from .general_utils import get_deforum_version, get_commit_date
 from .ui_left import setup_deforum_left_side_ui
 from .ui_overview import (OVERVIEW_FIELDS, get_startup_banner, mirror_components, overview_updates_from,
                           wire_overview_sync, sync_initial_values)
@@ -32,16 +31,6 @@ def on_ui_tabs():
     # extend paths using sys.path.extend so we can access all of our files and folders
     deforum_sys_extend()
     print(get_startup_banner())  # application version + Git SHA in the Forge startup log
-    # set text above generate button
-    style = '"text-align:center;font-weight:bold;margin-bottom:0em"'
-    extension_url = "https://github.com/Tok/sd-forge-deforum"
-    link = f"<a href='{extension_url}' target='_blank'>Zirteqs Fluxabled Fork</a>"
-    extension_name = f"{link} of the Deforum Extension for WebUI Forge"
-
-    commit_info = f"Git commit: {get_deforum_version()}"
-    i1_store_backup = f"<p style={style}>{extension_name} - Version: {get_commit_date()} | {commit_info}</p>"
-    i1_store = i1_store_backup
-
     with gr.Blocks(analytics_enabled=False) as deforum_interface:
         components = {}
         dummy_component = gr.Button(visible=False)
@@ -50,37 +39,6 @@ def on_ui_tabs():
                 # setting the left side of the ui:
                 components = setup_deforum_left_side_ui()
             with gr.Column(scale=1, variant='compact'):
-                with gr.Row(variant='compact'):
-                    btn = gr.Button("Click here after the generation to show the video")
-                    components['btn'] = btn
-                    close_btn = gr.Button("Close the video", visible=False)
-                with gr.Row(variant='compact'):
-                    i1 = gr.HTML(i1_store, elem_id='deforum_header')
-                    components['i1'] = i1
-                    def show_vid(): # Show video button related func
-                        from .run_deforum import last_vid_data # get latest vid preview data (this import needs to stay inside the function!)
-                        return {
-                            i1: gr.update(value=last_vid_data, visible=True),
-                            close_btn: gr.update(visible=True),
-                            btn: gr.update(value="Update the video", visible=True),
-                        }
-                    btn.click(
-                        fn=show_vid,
-                        inputs=[],
-                        outputs=[i1, close_btn, btn],
-                        )
-                    def close_vid(): # Close video button related func
-                        return {
-                            i1: gr.update(value=i1_store_backup, visible=True),
-                            close_btn: gr.update(visible=False),
-                            btn: gr.update(value="Click here after the generation to show the video", visible=True),
-                        }
-                    
-                    close_btn.click(
-                        fn=close_vid,
-                        inputs=[],
-                        outputs=[i1, close_btn, btn],
-                        )
                 id_part = 'deforum'
                 with gr.Row(elem_id=f"{id_part}_generate_box", variant='compact'):
                     skip = gr.Button('Pause/Resume', elem_id=f"{id_part}_skip", visible=False)
@@ -114,13 +72,40 @@ def on_ui_tabs():
                 html_info= res.html_log
                 deforum_gallery = res.gallery
 
-                with gr.Row(variant='compact', equal_height=False, elem_id='deforum_settings_row'):
-                    settings_path = gr.Textbox(get_default_settings_path(), elem_id='deforum_settings_path', label="Settings File", info="Settings are automatically loaded on startup. Path can be relative to webui folder OR full/absolute.", scale=1)
-                    paste_load_btn = gr.Button('Paste & Load', elem_id='deforum_paste_load_btn', scale=0, min_width=120)
-                with gr.Row(variant='compact'):
-                    save_settings_btn = gr.Button('Save Settings', elem_id='deforum_save_settings_btn')
-                    load_settings_btn = gr.Button('Load All Settings', elem_id='deforum_load_settings_btn')
-                    load_video_settings_btn = gr.Button('Load Video Settings', elem_id='deforum_load_video_settings_btn')
+                # Video preview: compact control below the output area; the video lives in its own area (hidden when closed).
+                with gr.Row(variant='compact', elem_id='deforum_video_controls', elem_classes=['neo-row', 'neo-video-controls']):
+                    btn = gr.Button("Show video", elem_id='deforum_show_video_btn', elem_classes=['neo-btn', 'neo-btn-compact'],
+                                    variant='secondary', scale=0, min_width=0)
+                    close_btn = gr.Button("Close", elem_id='deforum_close_video_btn', elem_classes=['neo-btn', 'neo-btn-compact'],
+                                          variant='secondary', visible=False, scale=0, min_width=0)
+                    components['btn'] = btn
+                i1 = gr.HTML(None, elem_id='deforum_video_area', elem_classes=['neo-video-area'], visible=False)
+                components['i1'] = i1
+
+                def show_vid():  # Show video button related func
+                    from .run_deforum import last_vid_data  # get latest vid preview data (this import needs to stay inside the function!)
+                    return {
+                        i1: gr.update(value=last_vid_data or "<p class='neo-video-empty'>No video available yet. Generate first, then click Update video.</p>", visible=True),
+                        close_btn: gr.update(visible=True),
+                        btn: gr.update(value="Update video", visible=True),
+                    }
+                btn.click(fn=show_vid, inputs=[], outputs=[i1, close_btn, btn])
+
+                def close_vid():  # Close video button related func
+                    return {
+                        i1: gr.update(value=None, visible=False),
+                        close_btn: gr.update(visible=False),
+                        btn: gr.update(value="Show video", visible=True),
+                    }
+                close_btn.click(fn=close_vid, inputs=[], outputs=[i1, close_btn, btn])
+
+                with gr.Row(variant='compact', equal_height=False, elem_id='deforum_settings_row', elem_classes=['neo-row', 'neo-row-settings']):
+                    settings_path = gr.Textbox(get_default_settings_path(), elem_id='deforum_settings_path', label="Settings File", info="Settings are automatically loaded on startup. Path can be relative to webui folder OR full/absolute.", scale=1, min_width=0, max_lines=1, elem_classes=['neo-cell', 'neo-path-field'])
+                    paste_load_btn = gr.Button('Paste & Load', elem_id='deforum_paste_load_btn', elem_classes=['neo-btn', 'neo-btn-compact'], scale=0, min_width=0)
+                with gr.Row(variant='compact', elem_id='deforum_settings_buttons', elem_classes=['neo-row', 'neo-row-buttons']):
+                    save_settings_btn = gr.Button('Save Settings', elem_id='deforum_save_settings_btn', elem_classes=['neo-btn'])
+                    load_settings_btn = gr.Button('Load All Settings', elem_id='deforum_load_settings_btn', elem_classes=['neo-btn'])
+                    load_video_settings_btn = gr.Button('Load Video Settings', elem_id='deforum_load_video_settings_btn', elem_classes=['neo-btn'])
 
         component_list = [components[name] for name in get_component_names()]
 
@@ -206,19 +191,18 @@ def on_ui_tabs():
             return [path] + list(load_all_settings(path, *args[1:]))
 
         def paste_and_load_with_overview(*args):
-            # Single behaviour for both Paste & Load entry points; only the fan-out to the second path field and the
+            # Single Paste & Load entry point (right panel); only the fan-out to the second path field and the
             # Overview mirrors is added on top of paste_and_load_settings (which keeps its own n_outputs arity).
             res = list(paste_and_load_settings(*args))
             return [res[0], res[0]] + res[1:] + overview_updates_from(res[1:], settings_names)
 
         paste_outputs = [settings_path, overview['settings_path']] + settings_component_list + overview_mirrors
-        for _paste_btn, _path_field in ((paste_load_btn, settings_path), (overview['paste_load_btn'], overview['settings_path'])):
-            _paste_btn.click(
-                fn=wrap_gradio_call(paste_and_load_with_overview),
-                _js=paste_load_js,
-                inputs=[_path_field] + settings_component_list,
-                outputs=paste_outputs,
-            )
+        paste_load_btn.click(
+            fn=wrap_gradio_call(paste_and_load_with_overview),
+            _js=paste_load_js,
+            inputs=[settings_path] + settings_component_list,
+            outputs=paste_outputs,
+        )
 
         # Create a path update function for video settings
         def path_updating_load_video_settings(*args):

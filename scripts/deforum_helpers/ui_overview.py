@@ -49,53 +49,97 @@ def get_startup_banner():
     return f"Deforum Neo Classic {get_app_version()} | Git SHA: {get_deforum_version()}"
 
 
-def get_header_html():
+def get_identity_html():
+    """Global identity row title (product name + application version only; the Git SHA stays in the startup log)."""
     return (
-        "<div style='display:flex;gap:1.2em;align-items:baseline;flex-wrap:wrap;margin-bottom:0.3em'>"
-        "<strong style='font-size:1.15em'>Deforum Neo Classic</strong>"
-        f"<span>Version: <code>{get_app_version()}</code></span>"
-        f"<span>Git SHA: <code>{get_deforum_version()}</code></span>"
+        "<div class='neo-identity-text'>"
+        "<span class='neo-identity-name'>Deforum Neo Classic</span>"
+        f"<span class='neo-identity-version'>{get_app_version()}</span>"
         "</div>"
     )
+
+
+FPS_MIN, FPS_MAX = 1, 240
+
+
+def fps_to_number(value):
+    """Canonical FPS slider value -> Overview integer input value (None when not convertible)."""
+    try:
+        return min(FPS_MAX, max(FPS_MIN, int(round(float(value)))))
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def number_to_canonical_fps(value):
+    """Overview FPS input -> canonical slider update. Empty/invalid input leaves the canonical value untouched."""
+    v = fps_to_number(value)
+    return gr.update() if v is None else v
+
+
+def fps_to_number_update(value):
+    v = fps_to_number(value)
+    return gr.update() if v is None else v
+
+
+def normalize_fps_input(value, canonical_value):
+    """On submit (Enter): show the clamped integer; fall back to the canonical value if the field was left empty/invalid."""
+    v = fps_to_number(value)
+    return fps_to_number(canonical_value) if v is None else v
+
+
+def _mirror_def(defs, name, **overrides):
+    return dict(defs[name], elem_id=f'deforum_overview_{name}', **overrides)
 
 
 def build_overview_tab(d, da, dv, settings_path_value):
     """Builds the first tab. Mirrors are created from the same argument definitions as the canonical components
     (which are created later by the other tab builders), so label/range/choices/default always match."""
-    from modules.ui_components import FormRow
     from .ui_elements import create_gr_elem
     defs = {'W': d.W, 'H': d.H, 'animation_mode': da.animation_mode, 'max_frames': da.max_frames, 'fps': dv.fps,
             'diffusion_cadence': da.diffusion_cadence, 'sampler': d.sampler, 'scheduler': d.scheduler,
             'steps': d.steps, 'seed': d.seed}
-    mirror = lambda name: create_gr_elem(defs[name])
+    cell = dict(scale=1, min_width=0, elem_classes=['neo-cell'])
+    # FPS is an integer input here (the canonical Output-tab slider is unchanged); same look as Max frames.
+    fps_def = dict(defs['fps'], type='number', precision=0, minimum=FPS_MIN, maximum=FPS_MAX)
+    fps_def.pop('step', None)
+    fps_def['info'] = f"{FPS_MIN}-{FPS_MAX}"
+    # Compact helper texts (Overview only) so a long description cannot change the row geometry.
+    cadence_def = dict(defs['diffusion_cadence'], info="Frames between diffused frames")
+    steps_def = dict(defs['steps'], info="Sampling steps per frame")
+    spec = {'sampler': defs['sampler'], 'scheduler': defs['scheduler'], 'W': defs['W'], 'H': defs['H'],
+            'max_frames': defs['max_frames'], 'fps': fps_def, 'diffusion_cadence': cadence_def, 'steps': steps_def}
+    def mirror(name, extra=()):
+        return create_gr_elem(_mirror_def(spec, name, **dict(cell, elem_classes=cell['elem_classes'] + list(extra))))
     ov = {}
-    with gr.TabItem("Overview", elem_id='deforum_overview_tab'):
-        ov['header'] = gr.HTML(get_header_html(), elem_id='deforum_overview_header')
-        gr.HTML("<small>" + SCHEDULE_NOTE + "</small>")
-        with FormRow():
-            ov['W'] = mirror('W')
-            ov['H'] = mirror('H')
-        with FormRow():
-            ov['animation_mode'] = mirror('animation_mode')
-        with FormRow():
-            ov['max_frames'] = mirror('max_frames')
-            ov['fps'] = mirror('fps')
-            ov['diffusion_cadence'] = mirror('diffusion_cadence')
-        with FormRow():
+    with gr.TabItem("Overview", elem_id='deforum_overview_tab', elem_classes=['neo-overview']):
+        gr.HTML("<small>" + SCHEDULE_NOTE + "</small>", elem_classes=['neo-note'])
+        with gr.Row(variant='compact', elem_classes=['neo-row']):
             ov['sampler'] = mirror('sampler')
             ov['scheduler'] = mirror('scheduler')
-            ov['steps'] = mirror('steps')
-        with FormRow():
-            ov['seed'] = mirror('seed')
-            ov['seed_random_btn'] = gr.Button('Random seed (-1)', elem_id='deforum_overview_seed_random', scale=0, min_width=160)
-        with gr.Row(variant='compact', equal_height=False):
-            ov['settings_path'] = gr.Textbox(settings_path_value, elem_id='deforum_overview_settings_path', label="Settings File", scale=1)
-            ov['paste_load_btn'] = gr.Button('Paste & Load', elem_id='deforum_overview_paste_load_btn', scale=0, min_width=120)
-        with gr.Accordion("Performance (experimental)", open=True):
+        with gr.Row(variant='compact', elem_classes=['neo-row']):
+            ov['W'] = mirror('W')
+            ov['H'] = mirror('H')
+        with gr.Row(variant='compact', elem_classes=['neo-row', 'neo-row-full']):
+            ov['animation_mode'] = create_gr_elem(_mirror_def(defs, 'animation_mode', scale=1, min_width=0, elem_classes=['neo-cell']))
+        with gr.Row(variant='compact', elem_classes=['neo-row']):
+            ov['max_frames'] = mirror('max_frames')
+            ov['fps'] = mirror('fps')
+        with gr.Row(variant='compact', elem_classes=['neo-row', 'neo-row-pair']):
+            ov['diffusion_cadence'] = mirror('diffusion_cadence', ['neo-slider'])
+            ov['steps'] = mirror('steps', ['neo-slider'])
+        with gr.Row(variant='compact', elem_classes=['neo-row', 'neo-row-seed']):
+            ov['seed'] = create_gr_elem(_mirror_def(defs, 'seed', info=None, scale=1, min_width=0, elem_classes=['neo-cell', 'neo-seed-field']))
+            ov['seed_random_btn'] = gr.Button('Random (-1)', elem_id='deforum_overview_seed_random',
+                                              elem_classes=['neo-btn', 'neo-btn-compact'], scale=0, min_width=0)
+        with gr.Row(variant='compact', elem_classes=['neo-row', 'neo-row-full']):
+            ov['settings_path'] = gr.Textbox(settings_path_value, elem_id='deforum_overview_settings_path', label="Settings File",
+                                             scale=1, min_width=0, max_lines=1, elem_classes=['neo-cell', 'neo-path-field'])
+        with gr.Accordion("Performance (experimental)", open=True, elem_id='deforum_overview_performance',
+                          elem_classes=['neo-panel']):
             ov['async_png'] = gr.Checkbox(label="Asynchronous PNG Writing", value=_get_async_png_option(), interactive=True,
                                           elem_id='deforum_overview_async_png',
                                           info="Forge option " + ASYNC_PNG_OPTION_KEY + " (not part of generation settings JSON).")
-            gr.HTML("<small>" + ASYNC_PNG_NOTE + "</small>")
+            gr.HTML("<small>" + ASYNC_PNG_NOTE + "</small>", elem_classes=['neo-note'])
     return ov
 
 
@@ -144,7 +188,12 @@ def overview_updates_from(result, names):
     if len(result) != len(names):
         return [gr.update() for _ in OVERVIEW_FIELDS]
     by_name = dict(zip(names, result))
-    return [update_value_of(by_name[n]) if n in by_name else gr.update() for n in OVERVIEW_FIELDS]
+    updates = [update_value_of(by_name[n]) if n in by_name else gr.update() for n in OVERVIEW_FIELDS]
+    i = OVERVIEW_FIELDS.index('fps')
+    if 'value' in updates[i]:
+        v = fps_to_number(updates[i]['value'])
+        updates[i] = gr.update() if v is None else gr.update(value=v)
+    return updates
 
 
 # ---- Wiring ----------------------------------------------------------------------------------------------------------
@@ -152,11 +201,19 @@ def overview_updates_from(result, names):
 def wire_overview_sync(ov, canonical, settings_path):
     """Overview <-> canonical bidirectional sync via user-input events only, plus Seed random and path sync."""
     for name in OVERVIEW_FIELDS:
+        if name == 'fps':
+            continue  # numeric Overview input <-> canonical slider: dedicated conversions below
         # Overview -> canonical (programmatic update of the canonical component still fires its .change callbacks,
         # so the existing animation_mode / sampler / fps visibility handlers keep working).
         ov[name].input(fn=lambda v: v, inputs=ov[name], outputs=canonical[name], show_progress='hidden')
         # canonical -> Overview
         canonical[name].input(fn=lambda v: v, inputs=canonical[name], outputs=ov[name], show_progress='hidden')
+
+    # FPS: integer input (typed) -> canonical slider; the slider (user input) -> clamped integer. Empty/invalid input is
+    # ignored; on Enter the field snaps to the valid clamped integer.
+    ov['fps'].input(fn=number_to_canonical_fps, inputs=ov['fps'], outputs=canonical['fps'], show_progress='hidden')
+    ov['fps'].submit(fn=normalize_fps_input, inputs=[ov['fps'], canonical['fps']], outputs=ov['fps'], show_progress='hidden')
+    canonical['fps'].input(fn=fps_to_number_update, inputs=canonical['fps'], outputs=ov['fps'], show_progress='hidden')
 
     ov['seed_random_btn'].click(fn=lambda: (-1, -1), inputs=[], outputs=[ov['seed'], canonical['seed']], show_progress='hidden')
 
@@ -169,4 +226,4 @@ def wire_overview_sync(ov, canonical, settings_path):
 def sync_initial_values(ov, canonical):
     """After the initial settings load wrote canonical ``.value`` directly, refresh the mirrors' initial values."""
     for name in OVERVIEW_FIELDS:
-        ov[name].value = canonical[name].value
+        ov[name].value = fps_to_number(canonical[name].value) if name == 'fps' else canonical[name].value

@@ -16,11 +16,10 @@
 
 from types import SimpleNamespace
 import gradio as gr
-from .defaults import get_gradio_html
 from .gradio_funcs import change_css, handle_change_functions
 from .args import DeforumArgs, DeforumAnimArgs, ParseqArgs, DeforumOutputArgs, RootArgs, LoopArgs, FreeUArgs, KohyaHRFixArgs, WanArgs
 from .deforum_controlnet import setup_controlnet_ui
-from .ui_overview import build_overview_tab
+from .ui_overview import build_overview_tab, get_identity_html
 from .ui_elements import (get_tab_run, get_tab_keyframes, get_tab_prompts, get_tab_init,
                           get_tab_hybrid, get_tab_output, get_tab_freeu, get_tab_kohya_hrfix)
 
@@ -130,12 +129,12 @@ def setup_deforum_left_side_ui():
         return view
 
     d, da, dp, dv, dr, dfu, dku, dw, dloopArgs = set_arg_lists()
-    # set up main info accordion on top of the UI
-    with gr.Accordion("Info, Links and Help", open=False, elem_id='main_top_info_accord'):
-        gr.HTML(value=get_gradio_html('main'))
-    # show button to hide/ show gradio's info texts for each element in the UI
-    with gr.Row(variant='compact'):
-        show_info_on_ui = gr.Checkbox(label="Show more info", value=d.show_info_on_ui, interactive=True)
+    # Global identity row (above all tabs): product name + version on the left, "Show more info" on the right.
+    with gr.Row(variant='compact', equal_height=True, elem_id='deforum_identity_row', elem_classes=['neo-identity-row']):
+        gr.HTML(get_identity_html(), elem_id='deforum_identity_title', elem_classes=['neo-identity-title'])
+        show_info_on_ui = gr.Checkbox(label="Show more info", value=d.show_info_on_ui, interactive=True,
+                                      elem_id='deforum_show_info_checkbox', elem_classes=['neo-identity-info'],
+                                      container=False, scale=0, min_width=140)
     with gr.Blocks():
         with gr.Tabs():
             # Overview tab (first/default). Its components are UI mirrors only; they are wired to the canonical
