@@ -263,6 +263,7 @@ def on_ui_tabs():
         
         # Update the settings path field with the path
         settings_path.value = settings_file_path
+        overview['settings_path'].value = settings_file_path  # keep Overview's Settings File identical to the main one
         
         # Now call load_all_settings with ui_launch=True to update all components
         wrapped_fn = wrap_gradio_call(lambda *args, **kwargs: load_all_settings(*args, ui_launch=True, **kwargs))
