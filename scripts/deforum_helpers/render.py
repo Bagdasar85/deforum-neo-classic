@@ -47,7 +47,11 @@ from .resume import get_resume_vars
 from .masks import do_overlay_mask
 from .prompt import prepare_prompt
 from modules.shared import opts, cmd_opts, state, sd_model
-from modules import lowvram, devices, sd_hijack
+from modules import devices
+try:
+    from modules import lowvram, sd_hijack  # A1111 / Forge Classic
+except ImportError:  # Forge Neo has neither module (DEF-FORGE-LEGACY-RENDER-01) - see forge_memory_compat.py
+    from .forge_memory_compat import lowvram, sd_hijack
 from .rendering import experimental_core
 from .rendering.util import log_utils
 from .RAFT import RAFT

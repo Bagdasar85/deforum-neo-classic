@@ -1,5 +1,9 @@
 # noinspection PyUnresolvedReferences
-from modules import lowvram, devices, sd_hijack
+from modules import devices
+try:
+    from modules import lowvram, sd_hijack  # A1111 / Forge Classic
+except ImportError:  # Forge Neo has neither module (DEF-FORGE-LEGACY-RENDER-01) - see forge_memory_compat.py
+    from ...forge_memory_compat import lowvram, sd_hijack
 # noinspection PyUnresolvedReferences
 from modules.shared import cmd_opts, sd_model
 
