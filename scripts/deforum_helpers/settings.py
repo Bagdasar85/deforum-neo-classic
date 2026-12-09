@@ -44,8 +44,65 @@ def get_keys_to_exclude():
     # image_path and outdir are in use, not to be deleted
     # init_image_box is PIL object not string, so ignore.
 
+# --- shifter_output_root (optional absolute output root, carried from settings JSON to the next generation) ---
+SHIFTER_OUTPUT_ROOT_KEY = "shifter_output_root"
+_UNSET = object()
+_pending_shifter_output_root = None  # WebUI context: set by every Load All Settings, persists until the next load
+_batch_shifter_output_root = _UNSET  # per-file value for override-with-file (batch) runs; never touches the WebUI context
+
+
+def set_pending_shifter_output_root(value):
+    global _pending_shifter_output_root
+    _pending_shifter_output_root = value
+
+
+def set_batch_shifter_output_root(value):
+    global _batch_shifter_output_root
+    _batch_shifter_output_root = value
+
+
+def get_effective_shifter_output_root(use_batch_file):
+    """Raw value for the current run. Batch/override-with-file runs use only their own file's value (no inheritance
+    from the WebUI context); otherwise the WebUI context value is used and stays set for later generations."""
+    global _batch_shifter_output_root
+    batch_value, _batch_shifter_output_root = _batch_shifter_output_root, _UNSET
+    if use_batch_file and batch_value is not _UNSET:
+        return batch_value
+    return _pending_shifter_output_root
+
+
+def resolve_shifter_output_root(value):
+    """None/empty -> None (standard Forge output). Otherwise a validated, normalized absolute directory.
+    Raises ValueError (never falls back silently) when the value is invalid or the directory is not writable."""
+    import tempfile
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError(f"{SHIFTER_OUTPUT_ROOT_KEY} must be a string path, got {type(value).__name__}")
+    raw = value.strip()
+    if len(raw) >= 2 and raw[0] == raw[-1] == '"':
+        raw = raw[1:-1].strip()
+    if not raw:
+        return None
+    if os.name == 'nt' and not os.path.splitdrive(raw)[0]:
+        raise ValueError(f"{SHIFTER_OUTPUT_ROOT_KEY} must be an absolute path with a drive letter or UNC share: '{value}'")
+    if not os.path.isabs(raw):
+        raise ValueError(f"{SHIFTER_OUTPUT_ROOT_KEY} must be an absolute path: '{value}'")
+    path = os.path.normpath(raw)
+    try:
+        os.makedirs(path, exist_ok=True)
+        if not os.path.isdir(path):
+            raise OSError("not a directory")
+        with tempfile.TemporaryFile(dir=path):
+            pass  # write-access check
+    except Exception as e:
+        raise ValueError(f"{SHIFTER_OUTPUT_ROOT_KEY} '{value}' is invalid or not writable: {e}")
+    return path
+
+
 def load_args(args_dict_main, args, anim_args, parseq_args, loop_args, controlnet_args, freeu_args, kohya_hrfix_args, video_args, custom_settings_file, root, run_id):
     custom_settings_file = custom_settings_file[run_id]
+    set_batch_shifter_output_root(_UNSET)
     print(f"reading custom settings from {custom_settings_file.name}")
     if not os.path.isfile(custom_settings_file.name):
         print('Custom settings file does not exist. Using in-notebook settings.')
@@ -56,6 +113,7 @@ def load_args(args_dict_main, args, anim_args, parseq_args, loop_args, controlne
         except:
             return False
         handle_deprecated_settings(jdata)
+        set_batch_shifter_output_root(jdata.get(SHIFTER_OUTPUT_ROOT_KEY))
         root.animation_prompts = jdata.get("prompts", root.animation_prompts)
         if "animation_prompts_positive" in jdata:
             args_dict_main['animation_prompts_positive'] = jdata["animation_prompts_positive"]
@@ -183,6 +241,7 @@ def update_settings_path(path):
 
 def load_all_settings(*args, ui_launch=False, update_path=False, **kwargs):
     import gradio as gr
+    set_pending_shifter_output_root(None)  # reset on every load; set again below only if the loaded JSON has the field
     settings_path = args[0].strip()
     settings_path = clean_gradio_path_strings(settings_path)
     settings_path = os.path.realpath(settings_path)
@@ -236,6 +295,11 @@ def load_all_settings(*args, ui_launch=False, update_path=False, **kwargs):
             handle_deprecated_settings(jdata)
             if 'animation_prompts' in jdata:
                 jdata['prompts'] = jdata['animation_prompts']
+
+    # Optional field that has no UI component: remember it for the next Generate
+    set_pending_shifter_output_root(jdata.get(SHIFTER_OUTPUT_ROOT_KEY))
+    if jdata.get(SHIFTER_OUTPUT_ROOT_KEY):
+        print(f"{SHIFTER_OUTPUT_ROOT_KEY} found in settings: {jdata.get(SHIFTER_OUTPUT_ROOT_KEY)}")
 
     result = {}
     for key, default_val in data.items():

@@ -1481,7 +1481,7 @@ def pack_args(args_dict, keys_function):
 
 
 def process_args(args_dict_main, run_id):
-    from .settings import load_args
+    from .settings import load_args, get_effective_shifter_output_root, resolve_shifter_output_root
     override_settings_with_file = args_dict_main['override_settings_with_file']
     custom_settings_file = args_dict_main['custom_settings_file']
     p = args_dict_main['p']
@@ -1532,10 +1532,16 @@ def process_args(args_dict_main, run_id):
 
     additional_substitutions = SimpleNamespace(date=time.strftime('%Y%m%d'), time=time.strftime('%H%M%S'))
     current_arg_list = [args, anim_args, video_args, parseq_args, root, additional_substitutions]
-    full_base_folder_path = os.path.join(os.getcwd(), p.outpath_samples)
+    # Optional shifter_output_root (from the loaded settings JSON): replaces the standard output root for this run only.
+    # Raises ValueError on an invalid/inaccessible path (no silent fallback). p.outpath_samples is left untouched.
+    shifter_output_root = resolve_shifter_output_root(get_effective_shifter_output_root(override_settings_with_file))
+    output_root = shifter_output_root if shifter_output_root else p.outpath_samples
+    if shifter_output_root:
+        print(f"shifter_output_root active: {shifter_output_root}")
+    full_base_folder_path = os.path.join(os.getcwd(), output_root)
     root.raw_batch_name = args.batch_name
     args.batch_name = substitute_placeholders(args.batch_name, current_arg_list, full_base_folder_path)
-    args.outdir = os.path.join(p.outpath_samples, str(args.batch_name))
+    args.outdir = os.path.join(output_root, str(args.batch_name))
     args.outdir = os.path.join(os.getcwd(), args.outdir)
     args.outdir = os.path.realpath(args.outdir)
     os.makedirs(args.outdir, exist_ok=True)
