@@ -72,11 +72,12 @@ Contact the authors: https://deforum.github.io/
 
 /* ==========================================================================================================
    Neo Classic visual system. Everything below is scoped to #tab_deforum_interface and dedicated .neo-* classes
-   (set through elem_id/elem_classes). The Synth Console palette and Gradio theme-variable overrides are declared
-   on #tab_deforum_interface only, so the global Forge theme and other extensions are untouched.
+   (set through elem_id/elem_classes). The Graphite Console palette and Gradio theme-variable overrides are declared
+   on #tab_deforum_interface and its shared column row #deforum_progress_row only, so the global Forge theme and other extensions are untouched.
    Tabs are addressed through stable elem_ids (#deforum_main_tabs, <tab elem_id>-button), never generated Svelte classes.
    ========================================================================================================== */
-#tab_deforum_interface {
+#tab_deforum_interface,
+#deforum_progress_row {
 	/* Spacing scale */
 	--neo-space-1: 4px;
 	--neo-space-2: 8px;
@@ -88,19 +89,18 @@ Contact the authors: https://deforum.github.io/
 	--neo-radius-control: 8px;
 	--neo-radius-panel: 10px;
 	--neo-col-min: 220px;
-	/* Synth Console palette: one dark-violet hierarchy (app < panel < raised < inset < hover); no pure black anywhere */
-	--neo-bg-app: #100E1B;
-	--neo-bg-panel: #171426;
-	--neo-bg-raised: #201B31;
-	--neo-bg-inset: #29243B;
-	--neo-bg-hover: #393149;
-	--neo-accent: #2EE6FF;
-	--neo-accent-2: #A58AF8;
-	--neo-on-accent: #100E1B;
-	--neo-text: #ECE9F7;
-	--neo-text-subdued: #A9A3C2;
-	--neo-border: #3F3857;
-	--neo-border-soft: #2F2946;
+	/* Graphite Console palette: one neutral graphite hierarchy (app < panel < raised < inset < hover), a single cyan accent; no pure black */
+	--neo-bg-app: #15181E;
+	--neo-bg-panel: #1D2129;
+	--neo-bg-raised: #222832;
+	--neo-bg-inset: #252B34;
+	--neo-bg-hover: #303844;
+	--neo-accent: #45B9C8;
+	--neo-on-accent: #101820;
+	--neo-text: #E5E9EF;
+	--neo-text-subdued: #AAB3BF;
+	--neo-border: #343C47;
+	--neo-border-soft: #2B323D;
 	--neo-viewport-bg: var(--neo-bg-inset);
 	--neo-report-h: 136px;
 
@@ -111,13 +111,13 @@ Contact the authors: https://deforum.github.io/
 	--background-fill-secondary: var(--neo-bg-raised);
 	--block-background-fill: var(--neo-bg-panel);
 	--panel-background-fill: var(--neo-bg-raised);
-	--block-label-background-fill: var(--neo-bg-raised);
-	--block-title-background-fill: var(--neo-bg-raised);
+	--block-label-background-fill: transparent;
+	--block-title-background-fill: transparent;
 	--table-even-background-fill: var(--neo-bg-panel);
 	--table-odd-background-fill: var(--neo-bg-raised);
 	--table-row-focus: var(--neo-bg-hover);
 	--color-accent-soft: var(--neo-bg-hover);
-	--border-color-accent: var(--neo-accent-2);
+	--border-color-accent: var(--neo-accent);
 	--block-border-color: var(--neo-border);
 	--border-color-primary: var(--neo-border);
 	--input-background-fill: var(--neo-bg-inset);
@@ -127,7 +127,7 @@ Contact the authors: https://deforum.github.io/
 	--button-secondary-background-fill: var(--neo-bg-inset);
 	--button-secondary-background-fill-hover: var(--neo-bg-hover);
 	--button-secondary-border-color: var(--neo-border);
-	--button-secondary-border-color-hover: var(--neo-accent-2);
+	--button-secondary-border-color-hover: var(--neo-border);
 	--button-secondary-text-color: var(--neo-text);
 	--button-primary-background-fill: var(--neo-accent);
 	--button-primary-background-fill-hover: var(--neo-accent);
@@ -136,10 +136,10 @@ Contact the authors: https://deforum.github.io/
 	--checkbox-background-color: var(--neo-bg-inset);
 	--checkbox-background-color-hover: var(--neo-bg-hover);
 	--checkbox-background-color-focus: var(--neo-bg-hover);
-	--checkbox-background-color-selected: var(--neo-accent-2);
+	--checkbox-background-color-selected: var(--neo-accent);
 	--checkbox-border-color: var(--neo-border);
-	--checkbox-border-color-selected: var(--neo-accent-2);
-	--slider-color: var(--neo-accent-2);
+	--checkbox-border-color-selected: var(--neo-accent);
+	--slider-color: var(--neo-accent);
 	--radius-md: var(--neo-radius-control);
 	--radius-lg: var(--neo-radius-panel);
 
