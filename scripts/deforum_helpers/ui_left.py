@@ -142,8 +142,7 @@ def setup_deforum_left_side_ui():
         with gr.Tabs(elem_id='deforum_main_tabs'):
             # Overview tab (first/default). Its components are UI mirrors only; they are wired to the canonical
             # components in ui_right and are deliberately NOT part of get_component_names().
-            from .settings import get_default_settings_path
-            overview = build_overview_tab(d, da, dv, get_default_settings_path())
+            overview = build_overview_tab(d, da, dv)
             # Get main tab contents:
             tab_run_params = get_tab_run(d, da)  # Run tab
             tab_keyframes_params = get_tab_keyframes(d, da, dloopArgs)  # Keyframes tab

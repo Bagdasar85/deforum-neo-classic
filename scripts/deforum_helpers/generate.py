@@ -38,6 +38,7 @@ from types import SimpleNamespace
 from .deforum_scripts_overrides import add_forge_script_to_deforum_run, initialise_forge_scripts
 
 from .general_utils import debug_print
+from .generation_report import measure as measure_job_time
 
 def load_mask_latent(mask_input, shape):
     # mask_input (str or PIL Image.Image): Path to the mask image or a PIL Image object
@@ -265,7 +266,8 @@ def generate_inner(args, keys, anim_args, loop_args, controlnet_args, freeu_args
 
             with A1111OptionsOverrider({"control_net_detectedmap_dir" : os.path.join(args.outdir, "controlnet_detected_map")}):
                 p_txt.scheduler = "Simple"  # FIXME provide
-                processed = processing.process_images(p_txt)
+                with measure_job_time(root, 'model_call'):  # Diffusion / Model Call timing (real calls only, accumulated)
+                    processed = processing.process_images(p_txt)
 
             try:
                 p_txt.close()
@@ -322,7 +324,8 @@ def generate_inner(args, keys, anim_args, loop_args, controlnet_args, freeu_args
                 add_forge_script_to_deforum_run(p, "Kohya HRFix Integrated", kohya_hrfix_script_args)                
 
             with A1111OptionsOverrider({"control_net_detectedmap_dir" : os.path.join(args.outdir, "controlnet_detected_map")}):
-                processed = processing.process_images(p)
+                with measure_job_time(root, 'model_call'):
+                    processed = processing.process_images(p)
 
 
     if root.initial_info is None:

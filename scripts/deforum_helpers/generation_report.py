@@ -1,0 +1,246 @@
+# Copyright (C) 2023 Deforum LLC
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, version 3 of the License.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+# Contact the authors: https://deforum.github.io/
+
+"""Compact Generation Report: per-job phase timing and the report model/renderers.
+
+No Forge imports: this module is pure Python so it can be unit-tested without a Forge installation.
+
+Timing boundaries (all measured with the monotonic ``time.perf_counter``; one ``JobTiming`` per job, stored on
+``root.job_timing``):
+
+``total``       Total Job Time. Wall clock of one job iteration in ``run_deforum``: starts at the top of the iteration
+                (right where the job enters the PREPARING phase, before argument processing) and stops immediately
+                before the report is built, i.e. after the renderer, PNG drain, FFmpeg/upscale/interpolation, frame
+                deletion, ``Processed`` construction, persistent-settings save and ``p.close()``. On failure it stops
+                at the failure. One-off work before the job loop (model reload, creating the base ``p`` object) is not
+                included.
+``render_loop`` Wall clock around the renderer dispatch in ``run_deforum``: starts at the dispatch block (it includes
+                constructing the PNG writer for 2D/3D) and stops when the selected renderer returns (or raises).
+                Final PNG drain and FFmpeg are NOT included.
+``model_call``  Diffusion / Model Call. Sum of the wall-clock durations of the real ``processing.process_images()``
+                calls in ``generate.py`` (both initialisation branches, every retry/reroll). This is the measured
+                Forge processing pipeline call (prompt encode, sampling, VAE, scripts), not an isolated GPU kernel
+                time. Motion-preview mock generation is never counted. It happens inside the render loop.
+``final_drain`` Wall clock of the explicit final ``AsyncPngWriter.drain()`` in ``run_deforum``, before FFmpeg.
+``ffmpeg``      Wall clock of the ``ffmpeg_stitch_video()`` invocation only; omitted when video creation is skipped or
+                the stitch produced no video.
+
+Writer metrics come from ``AsyncPngWriter.stats()``:
+
+``writer_worker``  Cumulative execution time of ``_write()`` (encode + disk publish) summed over all worker threads.
+                   Workers run concurrently with the render loop and with each other, so this is *worker activity*,
+                   not sequential wall time, and may exceed the wall clock.
+``producer_wait``  Cumulative time producers spent blocked in ``queue.put()`` on the bounded queue (backpressure).
+
+The overlapping metrics (``model_call`` is contained in ``render_loop``; ``writer_worker`` overlaps the render loop and
+itself) are never summed into any aggregate. A metric that was not measured is simply absent (``None``).
+"""
+
+import html
+import os
+import re
+import threading
+import time
+from contextlib import contextmanager, nullcontext
+
+STATUS_COMPLETED = "Completed"
+STATUS_INTERRUPTED = "Interrupted"
+STATUS_FAILED = "Failed"
+
+MAX_NOTE_CHARS = 120
+
+
+class JobTiming:
+    """Thread-safe accumulator of named durations for one job."""
+
+    def __init__(self, clock=time.perf_counter):
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._totals = {}
+        self._open = {}
+
+    def start(self, name):
+        with self._lock:
+            self._open[name] = self._clock()
+
+    def stop(self, name):
+        """Close an open interval and add it to the total. Idempotent: a second stop (or a stop without start) is a no-op."""
+        with self._lock:
+            started = self._open.pop(name, None)
+            if started is None:
+                return
+            self._totals[name] = self._totals.get(name, 0.0) + (self._clock() - started)
+
+    def add(self, name, seconds):
+        with self._lock:
+            self._totals[name] = self._totals.get(name, 0.0) + max(0.0, float(seconds))
+
+    @contextmanager
+    def measure(self, name):
+        started = self._clock()
+        try:
+            yield
+        finally:  # failed calls still consumed the time
+            self.add(name, self._clock() - started)
+
+    def get(self, name):
+        """Accumulated seconds, or None when the metric was never measured."""
+        with self._lock:
+            return self._totals.get(name)
+
+
+def measure(root, name):
+    """Context manager timing a block into ``root.job_timing``; a no-op when the job has no timing object."""
+    timing = getattr(root, "job_timing", None)
+    return timing.measure(name) if timing is not None else nullcontext()
+
+
+def count_produced_frames(outdir, timestring):
+    """Number of finished frame PNGs of this run (``<timestring>_<9 digits>.png``) in ``outdir``; None when there are none.
+
+    Counts the files actually on disk, so asynchronous writes must be drained first (``.png.part`` files never match).
+    Depth maps (``<timestring>_depth_...``) and other artefacts do not match. Frames from an earlier run that is being
+    resumed under the same timestring are part of that output and are counted too.
+    """
+    if not outdir or not timestring:
+        return None
+    pattern = re.compile(r"^" + re.escape(str(timestring)) + r"_\d{9}\.png$")
+    try:
+        with os.scandir(outdir) as entries:
+            count = sum(1 for e in entries if pattern.match(e.name) and e.is_file())
+    except OSError:
+        return None
+    return count or None
+
+
+_PATH_RE = re.compile(r"(?<![\w.])(?:[A-Za-z]:[\\/]|\\\\|/)[^\s'\"]+")
+
+
+def short_note(message, limit=MAX_NOTE_CHARS):
+    """One short single-line reason for a failure: no traceback, no paths, bounded length."""
+    text = " ".join(str(message).split())
+    text = _PATH_RE.sub("<path>", text)
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
+def format_seconds(seconds):
+    if seconds >= 60:
+        minutes, rest = divmod(int(round(seconds)), 60)
+        return f"{seconds:.2f} s ({minutes}m {rest:02d}s)"
+    return f"{seconds:.2f} s"
+
+
+# (attribute, label, wall_clock) in display order. wall_clock=False -> cumulative / overlapping.
+WALL_ROWS = (
+    ("render_loop", "Render Loop"),
+    ("final_drain", "Final PNG Drain"),
+    ("ffmpeg", "FFmpeg / Video Stitching"),
+    ("total", "Total Job Time"),
+)
+CUMULATIVE_ROWS = (
+    ("model_call", "Diffusion / Model Call"),
+    ("writer_worker", "PNG Writer Worker Activity"),
+    ("producer_wait", "Producer Wait / Backpressure"),
+)
+TEXT_LABELS = {
+    "render_loop": "Render Loop",
+    "model_call": "Diffusion / Model Call (cumulative, inside Render Loop)",
+    "writer_worker": "PNG Writer Worker Activity (cumulative, overlaps)",
+    "producer_wait": "Producer Wait / Backpressure (cumulative)",
+    "final_drain": "Final PNG Drain",
+    "ffmpeg": "FFmpeg / Video Stitching",
+    "total": "Total Job Time",
+}
+TEXT_ORDER = ("render_loop", "model_call", "writer_worker", "producer_wait", "final_drain", "ffmpeg", "total")
+
+
+class GenerationReport:
+    """Latest-job report. Every field except ``status`` is optional and shown only when it was actually measured."""
+
+    def __init__(self, status, frames=None, output_seconds=None, note=None, **timings):
+        self.status = status
+        self.frames = frames
+        self.output_seconds = output_seconds
+        self.note = note
+        unknown = set(timings) - set(TEXT_LABELS)
+        if unknown:
+            raise TypeError(f"unknown timing field(s): {sorted(unknown)}")
+        self.timings = {k: v for k, v in timings.items() if v is not None}
+
+    def to_text(self):
+        """Stable plain-text block used by the Copy action. Fixed line order; absent values are omitted."""
+        lines = ["Deforum Generation Report", f"Status: {self.status}"]
+        if self.note:
+            lines.append(f"Note: {self.note}")
+        if self.frames is not None:
+            lines.append(f"Frames: {self.frames}")
+        if self.output_seconds is not None:
+            lines.append(f"Output Duration: {format_seconds(self.output_seconds)}")
+        for key in TEXT_ORDER:
+            if key in self.timings:
+                lines.append(f"{TEXT_LABELS[key]}: {format_seconds(self.timings[key])}")
+        return "\n".join(lines)
+
+    def to_html(self):
+        """Markup for the fixed-size ``#html_log_deforum`` slot; carries the copy text in a hidden element."""
+        esc = html.escape
+        status_class = {STATUS_COMPLETED: "ok", STATUS_INTERRUPTED: "warn"}.get(self.status, "bad")
+        head = [f'<span class="neo-report-status neo-report-{status_class}">{esc(self.status)}</span>']
+        if self.frames is not None:
+            head.append(f'<span class="neo-report-fact"><b>{self.frames}</b> frames</span>')
+        if self.output_seconds is not None:
+            head.append(f'<span class="neo-report-fact"><b>{esc(format_seconds(self.output_seconds))}</b> video</span>')
+        parts = ['<div class="neo-report">', '<div class="neo-report-head">' + "".join(head) + "</div>"]
+        if self.note:
+            parts.append(f'<div class="neo-report-note">{esc(self.note)}</div>')
+
+        def column(title, rows):
+            cells = [f'<div class="neo-report-sub">{esc(title)}</div>']
+            for key, label in rows:
+                if key in self.timings:
+                    cells.append(f'<div class="neo-report-row"><span class="neo-report-k">{esc(label)}</span>'
+                                 f'<span class="neo-report-v">{esc(format_seconds(self.timings[key]))}</span></div>')
+            return '<div class="neo-report-col">' + "".join(cells) + "</div>"
+
+        parts.append('<div class="neo-report-grid">' + column("Wall-clock", WALL_ROWS)
+                     + column("Cumulative · overlaps", CUMULATIVE_ROWS) + "</div>")
+        parts.append(f'<pre class="neo-report-copytext" hidden>{esc(self.to_text())}</pre>')
+        parts.append("</div>")
+        return "".join(parts)
+
+
+def build_report(status, timing, writer_stats=None, frames=None, fps=None, video_created=False, note=None):
+    """Assemble a report from a ``JobTiming`` and optional ``AsyncPngWriter.stats()``.
+
+    Output duration is derived (``frames / fps``) only when a video was actually stitched from those frames.
+    """
+    output_seconds = None
+    if video_created and frames and fps and fps > 0:
+        output_seconds = frames / float(fps)
+    timings = {name: timing.get(name) for name in TEXT_LABELS if name not in ("writer_worker", "producer_wait")}
+    if writer_stats:
+        timings["writer_worker"] = writer_stats.get("worker_seconds")
+        timings["producer_wait"] = writer_stats.get("producer_wait_seconds")
+    return GenerationReport(status, frames=frames, output_seconds=output_seconds,
+                            note=short_note(note) if note else None, **timings)
+
+
+def failure_report(note, timing=None, writer_stats=None):
+    """Report for a job that failed. The note is a short reason (no traceback); details stay in the console."""
+    note = "Error: " + str(note)  # "Error" keeps the legacy failure check in ui_elements.generate_wan_video working
+    if timing is None:
+        return GenerationReport(STATUS_FAILED, note=short_note(note))
+    return build_report(STATUS_FAILED, timing, writer_stats=writer_stats, note=note)

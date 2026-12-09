@@ -67,6 +67,11 @@ class AsyncPngWriter:
         self._putting = 0           # accepted submissions that have not yet finished their queue.put()
         self._stops_sent = 0        # stop signals already inserted (never exceeds the worker count)
         self._shutdown_lock = threading.Lock()  # serialises concurrent shutdown() callers
+        # Timing statistics (perf_counter seconds), guarded by self._cond. See stats().
+        self._worker_seconds = 0.0          # cumulative _write() execution time over all workers
+        self._producer_wait_seconds = 0.0   # cumulative time producers were blocked in queue.put()
+        self._writes_completed = 0
+        self._writes_failed = 0
         self._workers = []
         for n in range(num_workers):
             t = threading.Thread(target=self._worker_loop, name=f"deforum-png-writer-{n}", daemon=True)
@@ -101,6 +106,22 @@ class AsyncPngWriter:
     def drain(self, timeout=None):
         """Wait for all accepted writes. Returns True if everything finished, False on timeout."""
         return self.wait_for(self.snapshot(), timeout)
+
+    def stats(self):
+        """Thread-safe snapshot of the timing statistics.
+
+        ``worker_seconds``: cumulative execution time of ``_write()`` (encode + disk publish) summed over all workers.
+        Workers run concurrently with the producer and with each other, so this is worker activity, not wall time.
+        It is added in the same critical section that marks a write finished, so after :meth:`drain` it is complete.
+        ``producer_wait_seconds``: cumulative time producers were blocked on the full bounded queue (backpressure).
+        """
+        with self._cond:
+            return {
+                "worker_seconds": self._worker_seconds,
+                "producer_wait_seconds": self._producer_wait_seconds,
+                "writes_completed": self._writes_completed,
+                "writes_failed": self._writes_failed,
+            }
 
     def has_errors(self):
         with self._cond:
@@ -166,13 +187,16 @@ class AsyncPngWriter:
             seq = self._next_seq
             self._pending.add(seq)
             self._putting += 1
+        put_started = time.perf_counter()
         try:
             self._queue.put((seq,) + task)  # blocks while the queue is full (backpressure)
         except BaseException:
             self._finish(seq, None, None)
             raise
         finally:
+            waited = time.perf_counter() - put_started
             with self._cond:
+                self._producer_wait_seconds += waited
                 self._putting -= 1
                 self._cond.notify_all()
 
@@ -184,8 +208,14 @@ class AsyncPngWriter:
             f"{len(self._errors)} PNG write(s) failed; first: {first_path}: {type(first_exc).__name__}: {first_exc}"
         ) from first_exc
 
-    def _finish(self, seq, path, exc):
+    def _finish(self, seq, path, exc, worked=None):
         with self._cond:
+            if worked is not None:  # a worker executed _write(); accounted atomically with the pending removal
+                self._worker_seconds += worked
+                if exc is None:
+                    self._writes_completed += 1
+                else:
+                    self._writes_failed += 1
             if exc is not None:
                 self._errors.append((path, exc))
             self._pending.discard(seq)
@@ -198,13 +228,15 @@ class AsyncPngWriter:
                 return
             seq, kind, image, path = item
             exc = None
+            started = time.perf_counter()
             try:
                 self._write(kind, image, path)
             except BaseException as e:  # record everything; the worker itself must survive
                 exc = e
             finally:
+                worked = time.perf_counter() - started
                 del image, item  # release the frame as soon as it is written
-            self._finish(seq, path, exc)
+            self._finish(seq, path, exc, worked)
 
     @staticmethod
     def _encode(kind, image):

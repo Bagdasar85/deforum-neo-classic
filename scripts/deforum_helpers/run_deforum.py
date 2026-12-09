@@ -18,6 +18,7 @@ import os
 import shutil
 import traceback
 import gc
+import time
 import torch
 import modules.shared as shared
 from modules.sd_models import forge_model_reload, FakeInitialModel
@@ -25,6 +26,7 @@ from modules.processing import Processed, StableDiffusionProcessingImg2Img
 from .args import get_component_names, process_args
 from .deforum_tqdm import DeforumTQDM
 from .async_png_writer import AsyncPngWriter, should_use_async_png_writer
+from .generation_report import JobTiming, build_report, failure_report, count_produced_frames, STATUS_COMPLETED, STATUS_INTERRUPTED
 from .save_images import dump_frames_cache, reset_frames_cache
 from .frame_interpolation import process_video_interpolation
 from .general_utils import get_deforum_version, get_commit_date
@@ -43,6 +45,23 @@ from scripts.deforum_api_models import DeforumJobPhase
 last_vid_data = None
 
 PNG_WRITER_DRAIN_TIMEOUT = 600  # seconds; a drain that times out fails the job instead of reporting success
+
+
+def _failed_report_html(timing, note, writer=None):
+    """Report HTML for a failed job (shown in the same fixed report slot; the traceback stays in the console).
+
+    Closes the still-open intervals at the failure point and includes whatever was measured so far.
+    """
+    timing.stop('render_loop')
+    timing.stop('total')
+    writer_stats = None
+    if writer is not None:
+        try:
+            writer_stats = writer.stats()
+        except Exception:
+            writer_stats = None
+    return failure_report(note, timing, writer_stats).to_html()
+
 
 def run_deforum(*args):
     print("Starting Deforum...")
@@ -73,6 +92,9 @@ def run_deforum(*args):
     job_id_prefix = f"{args[0]}"
     for i in range(times_to_run): # run for as many times as we need
         job_id = f"{job_id_prefix}-{i}"
+        # Total Job Time starts here (job enters PREPARING, before argument processing); see generation_report.py.
+        timing = JobTiming()
+        timing.start('total')
         JobStatusTracker().update_phase(job_id, DeforumJobPhase.PREPARING)
 
         print(f"{UNDERLINE}{YELLOW}Zirteqs Fluxabled Fork of the Deforum Extension for WebUI Forge{RESET_COLOR}")
@@ -88,7 +110,7 @@ def run_deforum(*args):
             traceback.print_exc()
             print("*END OF TRACEBACK*\nUser friendly error message:")
             print(f"Error: {e}. Please, check your prompts with a JSON validator.")
-            return None, None, None, f"Error: '{e}'. Please, check your prompts with a JSON validator. Full error message is in your terminal/ cli."
+            return None, None, None, _failed_report_html(timing, "Invalid arguments (check your prompts with a JSON validator); details in the console")
         if args_loaded_ok is False:
             if times_to_run > 1:
                 print(f"{ORANGE}WARNING:{RESET_COLOR} skipped running from the following setting file, as it contains an invalid JSON: {os.path.basename(args_dict['custom_settings_file'][i].name)}")
@@ -96,7 +118,7 @@ def run_deforum(*args):
             else:
                 JobStatusTracker().fail_job(job_id, error_type="TERMINAL", message="Invalid settings file.")
                 print(f"{RED}ERROR!{RESET_COLOR} Couldn't load data from '{os.path.basename(args_dict['custom_settings_file'][i].name)}'. Make sure it's a valid JSON using a JSON validator")
-                return None, None, None, f"Couldn't load data from '{os.path.basename(args_dict['custom_settings_file'][i].name)}'. Make sure it's a valid JSON using a JSON validator"
+                return None, None, None, _failed_report_html(timing, "Invalid settings file (not valid JSON); details in the console")
 
         root.initial_clipskip = shared.opts.data.get("CLIP_stop_at_last_layers", 1)
         root.initial_img2img_fix_steps = shared.opts.data.get("img2img_fix_steps", False)
@@ -104,6 +126,7 @@ def run_deforum(*args):
         root.initial_ddim_eta = shared.opts.data.get("eta_ddim", 0.0)
         root.initial_ancestral_eta = shared.opts.data.get("eta_ancestral", 1.0)
         root.job_id = job_id
+        root.job_timing = timing  # read by generate.py to accumulate Diffusion / Model Call time
 
         # clean up unused memory
         reset_frames_cache(root)
@@ -120,9 +143,11 @@ def run_deforum(*args):
             shared.total_tqdm = DeforumTQDM(args, anim_args, parseq_args, video_args)
 
         png_writer = None
+        job_failure = None
         try:  # dispatch to appropriate renderer
             JobStatusTracker().update_phase(job_id, DeforumJobPhase.GENERATING)
             JobStatusTracker().update_output_info(job_id, outdir=args.outdir, timestring=root.timestring)
+            timing.start('render_loop')  # Render Loop: renderer dispatch (incl. PNG writer setup) until the renderer returns
             if anim_args.animation_mode == '2D' or anim_args.animation_mode == '3D':
                 if should_use_async_png_writer(shared.opts.data.get("deforum_async_png_writer_enabled", False),
                                                anim_args.animation_mode, is_use_experimental_render_core(anim_args),
@@ -168,19 +193,22 @@ def run_deforum(*args):
                     raise
             else:
                 print('Other modes are not available yet!')
+            timing.stop('render_loop')
             if png_writer is not None:
                 # All accepted PNG writes must be published (and error free) before FFmpeg / POST_PROCESSING.
-                if not png_writer.drain(PNG_WRITER_DRAIN_TIMEOUT):
+                with timing.measure('final_drain'):  # Final PNG Drain: the explicit drain() only
+                    drained = png_writer.drain(PNG_WRITER_DRAIN_TIMEOUT)
+                if not drained:
                     raise RuntimeError(f"Timed out after {PNG_WRITER_DRAIN_TIMEOUT}s waiting for background PNG writes to finish.")
                 png_writer.raise_if_failed()
         except Exception as e:
+            job_failure = e
             JobStatusTracker().fail_job(job_id, error_type="RETRYABLE", message="Generation error.")
             print("\n*START OF TRACEBACK*")
             traceback.print_exc()
             print("*END OF TRACEBACK*\n")
             print("User friendly error message:")
             print(f"Error: {e}. Please, check your schedules/ init values.")
-            return None, None, None, f"Error: '{e}'. Before reporting, please check your schedules/ init values. Full error message is in your terminal/ cli."
         finally:
             if png_writer is not None:
                 root.async_png_writer = None
@@ -196,11 +224,19 @@ def run_deforum(*args):
             shared.opts.data["initial_noise_multiplier"] = root.initial_noise_multiplier
             shared.opts.data["eta_ddim"] = root.initial_ddim_eta
             shared.opts.data["eta_ancestral"] = root.initial_ancestral_eta
-        
+
+        if job_failure is not None:
+            # Returned after the finally block so the PNG writer has been drained/shut down and its stats are complete.
+            return None, None, None, _failed_report_html(timing, f"{type(job_failure).__name__}: {job_failure}", png_writer)
+
         JobStatusTracker().update_phase(job_id, DeforumJobPhase.POST_PROCESSING)
 
         if video_args.store_frames_in_ram:
             dump_frames_cache(root)
+
+        # Produced frames = finished frame PNGs of this run on disk (async writes are drained, RAM-cached frames dumped).
+        produced_frames = count_produced_frames(args.outdir, root.timestring)
+        video_created = False
         
         from base64 import b64encode
         
@@ -219,8 +255,12 @@ def run_deforum(*args):
             try:
                 f_location, f_crf, f_preset = get_ffmpeg_params() # get params for ffmpeg exec
                 image_path, mp4_path, real_audio_track, srt_path = get_ffmpeg_paths(args.outdir, root.timestring, anim_args, video_args)
+                ffmpeg_started = time.perf_counter()  # FFmpeg / Video Stitching: the ffmpeg_stitch_video() invocation only
                 ffmpeg_stitch_video(ffmpeg_location=f_location, fps=video_args.fps, outmp4_path=mp4_path, stitch_from_frame=0, stitch_to_frame=anim_args.max_frames, imgs_path=image_path, add_soundtrack=video_args.add_soundtrack, audio_path=real_audio_track, crf=f_crf, preset=f_preset, srt_path=srt_path)
+                ffmpeg_elapsed = time.perf_counter() - ffmpeg_started
                 mp4 = open(mp4_path, 'rb').read()
+                timing.add('ffmpeg', ffmpeg_elapsed)  # recorded only when a video was actually produced
+                video_created = True
                 data_url = f"data:video/mp4;base64, {b64encode(mp4).decode()}"
                 global last_vid_data
                 last_vid_data = f'<video controls loop><source src="{data_url}" type="video/mp4"></video>'
@@ -292,4 +332,12 @@ def run_deforum(*args):
         if (not shared.state.interrupted):
             JobStatusTracker().complete_job(root.job_id)
 
-    return processed.images, root.timestring, generation_info_js, processed.info
+        # Total Job Time ends here (after renderer, drain, post-processing, settings save and p.close()).
+        timing.stop('total')
+        status = STATUS_INTERRUPTED if shared.state.interrupted else STATUS_COMPLETED
+        writer_stats = png_writer.stats() if png_writer is not None else None
+        report_html = build_report(status, timing, writer_stats, frames=produced_frames, fps=video_args.fps,
+                                   video_created=video_created).to_html()
+
+    # The 4th output (html_info) is the compact Generation Report; generation_info_js keeps the generation metadata.
+    return processed.images, root.timestring, generation_info_js, report_html

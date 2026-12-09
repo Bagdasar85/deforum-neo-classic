@@ -285,8 +285,8 @@ Contact the authors: https://deforum.github.io/
 	order: 1;
 }
 
-/* Generation Report slot: fixed height directly below the preview and its controls. The legacy info (and any error/traceback
-   returned through html_info) scrolls inside it, so success or failure never changes the page geometry. */
+/* Generation Report slot: fixed height directly below the preview and its controls. The compact Generation Report (or a short
+   failure report) is returned through html_info and scrolls inside it, so success or failure never changes the page geometry. */
 #tab_deforum_interface #html_log_deforum {
 	height: var(--neo-report-h);
 	min-height: var(--neo-report-h);
@@ -304,10 +304,38 @@ Contact the authors: https://deforum.github.io/
 	max-width: 100%;
 	margin: 0;
 }
-#tab_deforum_interface #html_log_deforum .performance,
-#tab_deforum_interface #html_log_deforum .performance p {
-	color: var(--neo-text-subdued);
+/* Forge's call wrapper appends its own "Time taken" / VRAM block to html_info; the Generation Report replaces it. */
+#tab_deforum_interface #html_log_deforum .performance { display: none !important; }
+
+/* Generation Report content */
+#tab_deforum_interface #html_log_deforum .neo-report-copytext { display: none !important; }
+#tab_deforum_interface #html_log_deforum .neo-report { font-size: 12.5px; line-height: 18px; color: var(--neo-text); }
+#tab_deforum_interface #html_log_deforum .neo-report-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 2px var(--neo-space-3);
+	margin-bottom: var(--neo-space-1);
 }
+#tab_deforum_interface #html_log_deforum .neo-report-status { font-weight: 600; font-size: 14px; }
+#tab_deforum_interface #html_log_deforum .neo-report-ok { color: var(--neo-accent); }
+#tab_deforum_interface #html_log_deforum .neo-report-warn { color: var(--neo-text); }
+#tab_deforum_interface #html_log_deforum .neo-report-bad { color: #E0848A; }
+#tab_deforum_interface #html_log_deforum .neo-report-fact { color: var(--neo-text-subdued); }
+#tab_deforum_interface #html_log_deforum .neo-report-fact b { color: var(--neo-text); font-weight: 600; }
+#tab_deforum_interface #html_log_deforum .neo-report-note { color: var(--neo-text-subdued); margin-bottom: var(--neo-space-1); }
+#tab_deforum_interface #html_log_deforum .neo-report-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 var(--neo-space-4); }
+#tab_deforum_interface #html_log_deforum .neo-report-sub {
+	font-size: 11px;
+	letter-spacing: .02em;
+	text-transform: uppercase;
+	color: var(--neo-text-subdued);
+	border-bottom: 1px solid var(--neo-border-soft);
+	margin-bottom: 2px;
+}
+#tab_deforum_interface #html_log_deforum .neo-report-row { display: flex; justify-content: space-between; gap: var(--neo-space-2); }
+#tab_deforum_interface #html_log_deforum .neo-report-k { color: var(--neo-text-subdued); min-width: 0; }
+#tab_deforum_interface #html_log_deforum .neo-report-v { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* Global identity row: name + version left, "Show more info" right, both vertically centered */
 #tab_deforum_interface .neo-identity-row {

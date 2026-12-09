@@ -91,7 +91,7 @@ def _mirror_def(defs, name, **overrides):
     return dict(defs[name], elem_id=f'deforum_overview_{name}', **overrides)
 
 
-def build_overview_tab(d, da, dv, settings_path_value):
+def build_overview_tab(d, da, dv):
     """Builds the first tab. Mirrors are created from the same argument definitions as the canonical components
     (which are created later by the other tab builders), so label/range/choices/default always match."""
     from .ui_elements import create_gr_elem
@@ -131,9 +131,6 @@ def build_overview_tab(d, da, dv, settings_path_value):
             ov['seed'] = create_gr_elem(_mirror_def(defs, 'seed', info=None, scale=1, min_width=0, elem_classes=['neo-cell', 'neo-seed-field']))
             ov['seed_random_btn'] = gr.Button('Random (-1)', elem_id='deforum_overview_seed_random',
                                               elem_classes=['neo-btn', 'neo-btn-compact'], scale=0, min_width=0)
-        with gr.Row(variant='compact', elem_classes=['neo-row', 'neo-row-full']):
-            ov['settings_path'] = gr.Textbox(settings_path_value, elem_id='deforum_overview_settings_path', label="Settings File",
-                                             scale=1, min_width=0, max_lines=1, elem_classes=['neo-cell', 'neo-path-field'])
         with gr.Accordion("Performance (experimental)", open=True, elem_id='deforum_overview_performance',
                           elem_classes=['neo-panel']):
             ov['async_png'] = gr.Checkbox(label="Asynchronous PNG Writing", value=_get_async_png_option(), interactive=True,
@@ -198,8 +195,8 @@ def overview_updates_from(result, names):
 
 # ---- Wiring ----------------------------------------------------------------------------------------------------------
 
-def wire_overview_sync(ov, canonical, settings_path):
-    """Overview <-> canonical bidirectional sync via user-input events only, plus Seed random and path sync."""
+def wire_overview_sync(ov, canonical):
+    """Overview <-> canonical bidirectional sync via user-input events only, plus Seed random and the Async PNG option."""
     for name in OVERVIEW_FIELDS:
         if name == 'fps':
             continue  # numeric Overview input <-> canonical slider: dedicated conversions below
@@ -216,9 +213,6 @@ def wire_overview_sync(ov, canonical, settings_path):
     canonical['fps'].input(fn=fps_to_number_update, inputs=canonical['fps'], outputs=ov['fps'], show_progress='hidden')
 
     ov['seed_random_btn'].click(fn=lambda: (-1, -1), inputs=[], outputs=[ov['seed'], canonical['seed']], show_progress='hidden')
-
-    ov['settings_path'].input(fn=lambda v: v, inputs=ov['settings_path'], outputs=settings_path, show_progress='hidden')
-    settings_path.input(fn=lambda v: v, inputs=settings_path, outputs=ov['settings_path'], show_progress='hidden')
 
     ov['async_png'].input(fn=set_async_png_option, inputs=ov['async_png'], outputs=ov['async_png'], show_progress='hidden')
 

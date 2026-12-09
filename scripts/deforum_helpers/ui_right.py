@@ -89,7 +89,47 @@ def on_ui_tabs():
                                         variant='secondary', scale=0, min_width=0)
                         close_btn = gr.Button("Close", elem_id='deforum_close_video_btn', elem_classes=['neo-btn', 'neo-btn-compact'],
                                               variant='secondary', visible=False, scale=0, min_width=0)
+                        copy_report_btn = gr.Button("Copy report", elem_id='deforum_copy_report_btn', elem_classes=['neo-btn', 'neo-btn-compact'],
+                                                    variant='secondary', scale=0, min_width=0)
                 components['btn'] = btn
+
+                # Copy report: purely client-side. The plain-text report travels inside the report HTML (hidden <pre>), so no extra
+                # Generate output is needed. A gr.Button + js is used because <script>/inline handlers inside gr.HTML are not reliable.
+                copy_report_js = '''
+                async () => {
+                    const btn = document.getElementById('deforum_copy_report_btn');
+                    const flash = (label) => {
+                        if (!btn) { return; }
+                        if (!btn.dataset.neoLabel) { btn.dataset.neoLabel = btn.textContent; }
+                        btn.textContent = label;
+                        clearTimeout(btn._neoFlash);
+                        btn._neoFlash = setTimeout(() => { btn.textContent = btn.dataset.neoLabel; }, 1400);
+                    };
+                    const src = document.querySelector('#html_log_deforum .neo-report-copytext');
+                    const text = src ? src.textContent.trim() : '';
+                    if (!text) { flash('No report yet'); return []; }
+                    let ok = false;
+                    try {
+                        if (navigator.clipboard && navigator.clipboard.writeText) {
+                            await navigator.clipboard.writeText(text);
+                            ok = true;
+                        }
+                    } catch (e) { ok = false; }
+                    if (!ok) {  // non-secure context (e.g. LAN http): legacy copy through a temporary textarea
+                        const ta = document.createElement('textarea');
+                        ta.value = text;
+                        ta.setAttribute('readonly', '');
+                        ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+                        document.body.appendChild(ta);
+                        ta.select();
+                        try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+                        document.body.removeChild(ta);
+                    }
+                    flash(ok ? 'Copied' : 'Copy failed');
+                    return [];
+                }
+                '''
+                copy_report_btn.click(fn=None, inputs=[], outputs=[], _js=copy_report_js, show_progress='hidden')
 
                 def show_vid():  # Show video button related func
                     from .run_deforum import last_vid_data  # get latest vid preview data (this import needs to stay inside the function!)
@@ -200,12 +240,12 @@ def on_ui_tabs():
             return [path] + list(load_all_settings(path, *args[1:]))
 
         def paste_and_load_with_overview(*args):
-            # Single Paste & Load entry point (right panel); only the fan-out to the second path field and the
-            # Overview mirrors is added on top of paste_and_load_settings (which keeps its own n_outputs arity).
+            # Single Paste & Load entry point (right panel); only the fan-out to the Overview mirrors is added on top of
+            # paste_and_load_settings (which keeps its own n_outputs arity).
             res = list(paste_and_load_settings(*args))
-            return [res[0], res[0]] + res[1:] + overview_updates_from(res[1:], settings_names)
+            return res + overview_updates_from(res[1:], settings_names)
 
-        paste_outputs = [settings_path, overview['settings_path']] + settings_component_list + overview_mirrors
+        paste_outputs = [settings_path] + settings_component_list + overview_mirrors
         paste_load_btn.click(
             fn=wrap_gradio_call(paste_and_load_with_overview),
             _js=paste_load_js,
@@ -232,8 +272,8 @@ def on_ui_tabs():
             outputs=video_settings_component_list + [overview['fps']],
         )
 
-        # Overview <-> canonical bidirectional sync (user-input callbacks), Seed random, path sync, Async PNG option.
-        wire_overview_sync(overview, components, settings_path)
+        # Overview <-> canonical bidirectional sync (user-input callbacks), Seed random, Async PNG option.
+        wire_overview_sync(overview, components)
         
     # handle settings loading on UI launch
     def trigger_load_general_settings():
@@ -256,7 +296,6 @@ def on_ui_tabs():
         
         # Update the settings path field with the path
         settings_path.value = settings_file_path
-        overview['settings_path'].value = settings_file_path  # keep Overview's Settings File identical to the main one
         
         # Now call load_all_settings with ui_launch=True to update all components
         wrapped_fn = wrap_gradio_call(lambda *args, **kwargs: load_all_settings(*args, ui_launch=True, **kwargs))
