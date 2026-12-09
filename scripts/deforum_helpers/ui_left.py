@@ -108,6 +108,26 @@ Error: {str(e)}
         return f"❌ Error: {str(e)}"
 
 def setup_deforum_left_side_ui():
+    # DEF-FORGE-LEGACY-BOOT-01: Python 3.13 compatibility (PEP 667). Since 3.13 the builtin locals() returns a fresh
+    # snapshot on every call, so the legacy pattern `locals()[key] = component` (and the later `name in locals()`,
+    # `handle_change_functions(locals())` and `return locals()`) lost every component injected from the tab builders
+    # -> KeyError: 'override_settings_with_file' -> on_ui_tabs() failed -> no Deforum tab.
+    # This function-local `locals` keeps the old behaviour: injected names persist between calls, and real local
+    # variables take precedence over injected ones, exactly as before 3.13. No other code changes.
+    import sys as _sys
+    _frame = _sys._getframe()
+    _injected = {}
+
+    class _LocalsView(dict):
+        def __setitem__(self, k, v):
+            _injected[k] = v
+            super().__setitem__(k, v)
+
+    def locals():  # intentionally shadows the builtin inside this function only
+        view = _LocalsView(_injected)
+        dict.update(view, _frame.f_locals)
+        return view
+
     d, da, dp, dv, dr, dfu, dku, dw, dloopArgs = set_arg_lists()
     # set up main info accordion on top of the UI
     with gr.Accordion("Info, Links and Help", open=False, elem_id='main_top_info_accord'):
@@ -672,4 +692,4 @@ def setup_deforum_left_side_ui():
     except Exception as e:
         print(f"⚠️ Failed to set up validation buttons: {e}")
 
-    return locals()
+    return dict(locals())

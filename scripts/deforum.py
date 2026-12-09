@@ -21,6 +21,13 @@ from modules import script_callbacks
 from modules.shared import cmd_opts
 from scripts.deforum_extend_paths import deforum_sys_extend
 
+# DEF-FORGE-LEGACY-BOOT-01: Forge Neo's command-line options no longer define a few A1111-only flags that this
+# legacy code reads (args.RootArgs -> cmd_opts.no_half, ui_settings -> cmd_opts.medvram, generate.py ->
+# cmd_opts.disable_nan_check). Give them the A1111 defaults (False) only when Forge does not define them.
+for _flag in ('no_half', 'medvram', 'disable_nan_check'):
+    if not hasattr(cmd_opts, _flag):
+        setattr(cmd_opts, _flag, False)
+
 
 def init_deforum():
     # use sys.path.extend to make sure all of our files are available for importation

@@ -177,14 +177,17 @@ def setup_controlnet_ui_raw():
         gr.HTML(controlnet_infotext())
         with gr.Tabs():
             model_params = {}
+            # DEF-FORGE-LEGACY-BOOT-01: Python 3.13 (PEP 667) - `locals()[name] = value` no longer persists, so the
+            # cn_<i>_* components were missing from the returned dict (KeyError in ui_right.on_ui_tabs). Collect them explicitly.
+            cn_injected = {}
             for i in range(1, num_of_models + 1):
                 with gr.Tab(f"CN Model {i}"):
                     model_params[i] = create_model_in_tab_ui(i)
 
                     for key, value in model_params[i].items():
-                        locals()[f"cn_{i}_{key}"] = value
+                        cn_injected[f"cn_{i}_{key}"] = value
 
-    return locals()
+    return {**locals(), **cn_injected}
 
 def setup_controlnet_ui():
     if not find_controlnet():
