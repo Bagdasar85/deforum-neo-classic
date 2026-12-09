@@ -120,7 +120,10 @@ def on_ui_tabs():
         component_list = [components[name] for name in get_component_names()]
 
         submit.click(
-                    fn=wrap_gradio_gpu_call(run_deforum),
+                    # DEF-FORGE-LEGACY-RENDER-01: uncaught exceptions in run_deforum made Forge's wrapper return only 3 values
+                    # (default extra_outputs=[None, ""] + error html) for these 4 outputs -> "didn't receive enough output values".
+                    # [gallery, resume_timestring, generation_info] + error html -> 4. Normal/handled returns are unchanged.
+                    fn=wrap_gradio_gpu_call(run_deforum, extra_outputs=[None, gr.update(), ""]),
                     _js="submit_deforum",
                     inputs=[dummy_component, dummy_component] + component_list,
                     outputs=[
