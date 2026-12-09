@@ -81,3 +81,7 @@ Contact the authors: https://deforum.github.io/
   overflow-y: auto;
   max-height: 60px;
 }
+
+/* Paste & Load: one-line button, same height as the Settings File input, aligned to the input's bottom edge */
+#deforum_settings_row { align-items: flex-end; }
+#deforum_paste_load_btn { height: 42px; min-height: 42px; max-height: 42px; padding: 0 14px; white-space: nowrap; flex: 0 0 auto; }

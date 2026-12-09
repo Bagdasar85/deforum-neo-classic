@@ -24,6 +24,7 @@ from .general_utils import get_deforum_version, get_commit_date
 from .ui_left import setup_deforum_left_side_ui
 from scripts.deforum_extend_paths import deforum_sys_extend
 import gradio as gr
+import os
 
 def on_ui_tabs():
     # extend paths using sys.path.extend so we can access all of our files and folders
@@ -110,8 +111,9 @@ def on_ui_tabs():
                 html_info= res.html_log
                 deforum_gallery = res.gallery
 
-                with gr.Row(variant='compact'):
-                    settings_path = gr.Textbox(get_default_settings_path(), elem_id='deforum_settings_path', label="Settings File", info="Settings are automatically loaded on startup. Path can be relative to webui folder OR full/absolute.")
+                with gr.Row(variant='compact', equal_height=False, elem_id='deforum_settings_row'):
+                    settings_path = gr.Textbox(get_default_settings_path(), elem_id='deforum_settings_path', label="Settings File", info="Settings are automatically loaded on startup. Path can be relative to webui folder OR full/absolute.", scale=1)
+                    paste_load_btn = gr.Button('Paste & Load', elem_id='deforum_paste_load_btn', scale=0, min_width=120)
                 with gr.Row(variant='compact'):
                     save_settings_btn = gr.Button('Save Settings', elem_id='deforum_save_settings_btn')
                     load_settings_btn = gr.Button('Load All Settings', elem_id='deforum_load_settings_btn')
@@ -153,6 +155,49 @@ def on_ui_tabs():
             fn=wrap_gradio_call(path_updating_load_settings),
             inputs=[settings_path] + settings_component_list,
             outputs=settings_component_list,
+        )
+
+        # Paste & Load: the browser clipboard is read client-side (js runs BEFORE fn and its return value replaces the
+        # inputs, so fn already receives the pasted path). On clipboard failure js puts a sentinel into the path slot;
+        # fn then loads nothing and leaves every component (including the old path) untouched. Never starts generation.
+        PASTE_FAIL_PREFIX = '\u0000PASTE_FAILED:'
+        paste_load_js = '''
+        async (...args) => {
+            try {
+                if (!navigator.clipboard || !navigator.clipboard.readText) {
+                    throw new Error('clipboard API unavailable (needs localhost/https)');
+                }
+                const text = ((await navigator.clipboard.readText()) || '').trim();
+                if (!text) { throw new Error('clipboard is empty'); }
+                args[0] = text;
+            } catch (e) {
+                args[0] = '\\u0000PASTE_FAILED:' + ((e && e.message) ? e.message : String(e));
+            }
+            return args;
+        }
+        '''
+
+        def paste_and_load_settings(*args):
+            from .general_utils import clean_gradio_path_strings
+            path = args[0]
+            n_outputs = 1 + len(settings_component_list)
+            if not isinstance(path, str) or path.startswith(PASTE_FAIL_PREFIX):
+                reason = path[len(PASTE_FAIL_PREFIX):] if isinstance(path, str) else 'no data'
+                print(f"Paste & Load: clipboard read failed ({reason}); nothing loaded.")
+                gr.Warning(f"Paste & Load: clipboard read failed ({reason}). Settings were not loaded.")
+                return [gr.update() for _ in range(n_outputs)]
+            check_path = clean_gradio_path_strings(path.strip())
+            if not os.path.isfile(os.path.realpath(check_path)):
+                print(f"Paste & Load: settings file not found: {check_path}")
+                gr.Warning(f"Paste & Load: settings file not found: {check_path}. Settings were not loaded.")
+                return [path] + [gr.update() for _ in range(n_outputs - 1)]
+            return [path] + list(load_all_settings(path, *args[1:]))
+
+        paste_load_btn.click(
+            fn=wrap_gradio_call(paste_and_load_settings),
+            _js=paste_load_js,
+            inputs=[settings_path] + settings_component_list,
+            outputs=[settings_path] + settings_component_list,
         )
 
         # Create a path update function for video settings
