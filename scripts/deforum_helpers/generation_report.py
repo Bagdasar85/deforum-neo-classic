@@ -36,7 +36,7 @@ Timing boundaries (all measured with the monotonic ``time.perf_counter``; one ``
                 time. Motion-preview mock generation is never counted. It happens inside the render loop.
 ``final_drain`` Wall clock of the explicit final ``AsyncPngWriter.drain()`` in ``run_deforum``, before FFmpeg.
 ``ffmpeg``      Wall clock of the ``ffmpeg_stitch_video()`` invocation only; omitted when video creation is skipped or
-                the stitch produced no video.
+                the stitch was never invoked. Recorded even when the invocation raises.
 
 Writer metrics come from ``AsyncPngWriter.stats()``:
 
@@ -170,8 +170,9 @@ TEXT_ORDER = ("render_loop", "model_call", "writer_worker", "producer_wait", "fi
 class GenerationReport:
     """Latest-job report. Every field except ``status`` is optional and shown only when it was actually measured."""
 
-    def __init__(self, status, frames=None, output_seconds=None, note=None, **timings):
+    def __init__(self, status, frames=None, output_seconds=None, note=None, async_writer=None, **timings):
         self.status = status
+        self.async_writer = async_writer  # actual per-job state (True/False); None when unknown
         self.frames = frames
         self.output_seconds = output_seconds
         self.note = note
@@ -189,6 +190,8 @@ class GenerationReport:
             lines.append(f"Frames: {self.frames}")
         if self.output_seconds is not None:
             lines.append(f"Output Duration: {format_seconds(self.output_seconds)}")
+        if self.async_writer is not None:
+            lines.append(f"Async PNG Writer: {'ON' if self.async_writer else 'OFF'}")
         for key in TEXT_ORDER:
             if key in self.timings:
                 lines.append(f"{TEXT_LABELS[key]}: {format_seconds(self.timings[key])}")
@@ -203,6 +206,8 @@ class GenerationReport:
             head.append(f'<span class="neo-report-fact"><b>{self.frames}</b> frames</span>')
         if self.output_seconds is not None:
             head.append(f'<span class="neo-report-fact"><b>{esc(format_seconds(self.output_seconds))}</b> video</span>')
+        if self.async_writer is not None:
+            head.append(f'<span class="neo-report-fact">Async PNG Writer <b>{"ON" if self.async_writer else "OFF"}</b></span>')
         parts = ['<div class="neo-report">', '<div class="neo-report-head">' + "".join(head) + "</div>"]
         if self.note:
             parts.append(f'<div class="neo-report-note">{esc(self.note)}</div>')
@@ -222,7 +227,7 @@ class GenerationReport:
         return "".join(parts)
 
 
-def build_report(status, timing, writer_stats=None, frames=None, fps=None, video_created=False, note=None):
+def build_report(status, timing, writer_stats=None, frames=None, fps=None, video_created=False, note=None, async_writer=None):
     """Assemble a report from a ``JobTiming`` and optional ``AsyncPngWriter.stats()``.
 
     Output duration is derived (``frames / fps``) only when a video was actually stitched from those frames.
@@ -235,12 +240,12 @@ def build_report(status, timing, writer_stats=None, frames=None, fps=None, video
         timings["writer_worker"] = writer_stats.get("worker_seconds")
         timings["producer_wait"] = writer_stats.get("producer_wait_seconds")
     return GenerationReport(status, frames=frames, output_seconds=output_seconds,
-                            note=short_note(note) if note else None, **timings)
+                            note=short_note(note) if note else None, async_writer=async_writer, **timings)
 
 
-def failure_report(note, timing=None, writer_stats=None):
+def failure_report(note, timing=None, writer_stats=None, frames=None, async_writer=None):
     """Report for a job that failed. The note is a short reason (no traceback); details stay in the console."""
     note = "Error: " + str(note)  # "Error" keeps the legacy failure check in ui_elements.generate_wan_video working
     if timing is None:
-        return GenerationReport(STATUS_FAILED, note=short_note(note))
-    return build_report(STATUS_FAILED, timing, writer_stats=writer_stats, note=note)
+        return GenerationReport(STATUS_FAILED, frames=frames, note=short_note(note), async_writer=async_writer)
+    return build_report(STATUS_FAILED, timing, writer_stats=writer_stats, frames=frames, note=note, async_writer=async_writer)

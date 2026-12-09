@@ -24,7 +24,9 @@ import shutil
 import subprocess
 import sys
 import threading
+import re
 import time
+import types
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -309,11 +311,248 @@ def test_timing_boundaries_wired_in_sources():
     assert gen_src.count("processing.process_images(") == 2 and gen_src.count("measure_job_time(root, 'model_call')") == 2
     assert "mock_process_images(args, p, init_image)" in gen_src and "measure_job_time" not in gen_src.split("def mock_process_images")[1]
     assert "timing.start('render_loop')" in run_src and "timing.stop('render_loop')" in run_src
-    assert "timing.measure('final_drain')" in run_src and "timing.add('ffmpeg', ffmpeg_elapsed)" in run_src
+    assert "timing.measure('final_drain')" in run_src and "timing.measure('ffmpeg')" in run_src
     assert run_src.index("timing.start('total')") < run_src.index("process_args(args_dict, i)")
     assert run_src.index("timing.measure('final_drain')") < run_src.index("ffmpeg_stitch_video(ffmpeg_location")
     assert "return processed.images, root.timestring, generation_info_js, report_html" in run_src
     assert "processed.info" not in run_src.split("return processed.images")[1].split("\n")[0]
+
+
+# --------------------------------------------------------------------------- run_deforum behaviour (stubbed Forge)
+
+def _stub(name, **attrs):
+    mod = types.ModuleType(name)
+    mod.__dict__.update(attrs)
+    sys.modules[name] = mod
+    parent, _, leaf = name.rpartition(".")
+    if parent and parent in sys.modules:
+        setattr(sys.modules[parent], leaf, mod)
+    return mod
+
+
+class Harness:
+    """Loads run_deforum.py under a fake package with every Forge-dependent import stubbed (no real Forge involved)."""
+
+    def __init__(self, tmp_path, monkeypatch, *, async_setting=False, mode="2D", ffmpeg=None, make_gif=False,
+                 close_error=None, render_error=None, post_error=None, store_ram=False):
+        self.tmp = tmp_path
+        self.calls = []
+        self.close_calls = 0
+        pkg = "fakedeforum"
+        names = ["torch", "modules", "modules.shared", "modules.sd_models", "modules.processing", "scripts", "scripts.deforum_api",
+                 "scripts.deforum_api_models", pkg, pkg + ".rendering", pkg + ".rendering.util", pkg + ".rendering.util.log_utils"]
+        for n in list(sys.modules):
+            if n == pkg or n.startswith(pkg + "."):
+                names.append(n)
+        saved = {n: sys.modules.get(n) for n in set(names)}
+        self._saved = saved
+        monkeypatch.setattr(sys, "modules", dict(sys.modules))  # restored automatically
+        h = self
+        outdir = tmp_path / "out"
+        outdir.mkdir()
+        self.outdir = outdir
+        state = SimpleNamespace(interrupted=False)
+        opts = SimpleNamespace(data={"deforum_async_png_writer_enabled": async_setting, "deforum_enable_persistent_settings": True,
+                                     "deforum_persistent_settings_path": "x"}, outdir_samples="", outdir_img2img_samples="")
+        _stub("modules")
+        shared = _stub("modules.shared", opts=opts, state=state, sd_model=object(),
+                       total_tqdm=SimpleNamespace(clear=lambda: None))
+
+        class P:
+            def __init__(self, **kw):
+                pass
+
+            def close(self):
+                h.close_calls += 1
+                if close_error:
+                    raise close_error
+
+        class Processed:
+            def __init__(self, p, images, seed, info):
+                self.images = images
+
+            def js(self):
+                return "{}"
+
+        _stub("torch", cuda=SimpleNamespace(empty_cache=lambda: None))
+        _stub("modules.sd_models", forge_model_reload=lambda: None, FakeInitialModel=type("F", (), {}))
+        _stub("modules.processing", Processed=Processed, StableDiffusionProcessingImg2Img=P)
+        _stub("scripts")
+        tracker = SimpleNamespace(update_phase=lambda *a, **k: h.calls.append("phase"), update_output_info=lambda *a, **k: None,
+                                  fail_job=lambda *a, **k: h.calls.append("fail_job"), complete_job=lambda *a, **k: h.calls.append("complete_job"))
+        _stub("scripts.deforum_api", JobStatusTracker=lambda: tracker)
+        _stub("scripts.deforum_api_models", DeforumJobPhase=SimpleNamespace(PREPARING=1, GENERATING=2, POST_PROCESSING=3))
+        fp = types.ModuleType(pkg)
+        fp.__path__ = [str(HELPERS)]
+        sys.modules[pkg] = fp
+        _stub(pkg + ".rendering")
+        _stub(pkg + ".rendering.util")
+        _stub(pkg + ".rendering.util.log_utils", UNDERLINE="", YELLOW="", ORANGE="", RED="", RESET_COLOR="")
+        sys.modules[pkg + ".generation_report"] = gr_mod
+        sys.modules[pkg + ".async_png_writer"] = apw
+        timestring = "20260101000000"
+        self.timestring = timestring
+
+        def process_args(args_dict, i):
+            root = SimpleNamespace(timestring=timestring, tmp_deforum_run_duplicated_folder=str(tmp_path / "dup"), models_path="m",
+                                   current_user_os="win", initial_info="", first_frame=None, async_png_writer=None)
+            args = SimpleNamespace(outdir=str(outdir))
+            anim = SimpleNamespace(animation_mode=mode, use_mask_video=False, max_frames=3)
+            video = SimpleNamespace(store_frames_in_ram=store_ram, skip_video_creation=False, frame_interpolation_engine="None",
+                                    make_gif=make_gif, r_upscale_video=False, delete_imgs=False, delete_input_frames=False, fps=10,
+                                    add_soundtrack="None")
+            return True, root, args, anim, video, None, None, None, None, None, None
+
+        def render(args, anim, video, parseq, loop, cn, freeu, kohya, root):
+            if render_error:
+                (outdir / f"{timestring}_000000000.png").write_bytes(b"x")
+                raise render_error
+            for n in range(3):
+                (outdir / f"{timestring}_{n:09d}.png").write_bytes(b"x")
+            (outdir / f"{timestring}_depth_000000000.png").write_bytes(b"x")
+            (outdir / f"{timestring}_000000009.png.part").write_bytes(b"x")
+            if root.async_png_writer is not None:
+                root.async_png_writer.submit_pil(pil_image(), str(outdir / f"{timestring}_000000010.png"))
+
+        def stitch(**kw):
+            time.sleep(0.02)
+            if ffmpeg:
+                raise ffmpeg
+
+        def boom(*a, **k):
+            raise post_error
+
+        mp4 = outdir / "v.mp4"
+        mp4.write_bytes(b"mp4")
+        _stub(pkg + ".args", get_component_names=lambda: ["custom_settings_file", "override_settings_with_file"], process_args=process_args)
+        _stub(pkg + ".deforum_tqdm", DeforumTQDM=lambda *a: SimpleNamespace(clear=lambda: None))
+        _stub(pkg + ".save_images", dump_frames_cache=lambda root: None, reset_frames_cache=lambda root: None)
+        _stub(pkg + ".frame_interpolation", process_video_interpolation=lambda **k: None)
+        _stub(pkg + ".general_utils", get_deforum_version=lambda: "v", get_commit_date=lambda: "d")
+        _stub(pkg + ".upscaling", make_upscale_v2=lambda **k: None)
+        _stub(pkg + ".video_audio_utilities", ffmpeg_stitch_video=stitch, make_gifski_gif=boom if (make_gif and post_error) else (lambda **k: None),
+              handle_imgs_deletion=lambda **k: None, handle_input_frames_deletion=lambda **k: None, handle_cn_frames_deletion=lambda *a: None,
+              get_ffmpeg_params=lambda: ("ff", 1, "p"), get_ffmpeg_paths=lambda *a: ("img", str(mp4), None, None))
+        _stub(pkg + ".settings", save_settings_from_animation_run=boom if (post_error and not make_gif) else (lambda *a, **k: None))
+        _stub(pkg + ".deforum_controlnet", num_of_models=1)
+        _stub(pkg + ".render", render_animation=render, is_use_experimental_render_core=lambda a: False)
+        _stub(pkg + ".render_modes", render_input_video=render, render_animation_with_video_mask=render, render_interpolation=render)
+        spec = importlib.util.spec_from_file_location(pkg + ".run_deforum", HELPERS / "run_deforum.py")
+        self.mod = importlib.util.module_from_spec(spec)
+        sys.modules[pkg + ".run_deforum"] = self.mod
+        spec.loader.exec_module(self.mod)
+
+    def run(self):
+        args = ["job", None, None, False]
+        return self.mod.run_deforum(*args)
+
+
+def _text(html_out):
+    m = re.search(r'<pre class="neo-report-copytext" hidden>(.*?)</pre>', html_out, re.S)
+    import html as _h
+    return _h.unescape(m.group(1))
+
+
+def test_run_success_async_writer_on_and_off(tmp_path, monkeypatch):
+    on = Harness(tmp_path / "a", monkeypatch, async_setting=True) if (tmp_path / "a").mkdir() is None else None
+    text = _text(on.run()[3])
+    assert "Status: Completed" in text and "Async PNG Writer: ON" in text and "PNG Writer Worker Activity" in text
+    assert "Frames: 4" in text
+    off = Harness(tmp_path / "b", monkeypatch, async_setting=False) if (tmp_path / "b").mkdir() is None else None
+    text = _text(off.run()[3])
+    assert "Async PNG Writer: OFF" in text and "PNG Writer Worker Activity" not in text
+
+
+def test_writer_state_follows_actual_activation_not_setting(tmp_path, monkeypatch):
+    (tmp_path / "a").mkdir()
+    # setting on, but Video Input mode does not permit the async writer -> OFF
+    h = Harness(tmp_path / "a", monkeypatch, async_setting=True, mode="Video Input")
+    assert "Async PNG Writer: OFF" in _text(h.run()[3])
+
+
+def test_failure_report_includes_writer_state_frames_and_copy_text(tmp_path, monkeypatch):
+    (tmp_path / "a").mkdir()
+    h = Harness(tmp_path / "a", monkeypatch, async_setting=True, render_error=ValueError("bad schedule"))
+    out = h.run()
+    html_out = out[3]
+    text = _text(html_out)
+    assert out[0] is None and "Status: Failed" in text and "Async PNG Writer: ON" in text
+    assert "Frames: 1" in text and "Async PNG Writer <b>ON</b>" in html_out
+    assert h.close_calls == 1  # closed on render failure too
+    (tmp_path / "b").mkdir()
+    h = Harness(tmp_path / "b", monkeypatch, async_setting=False, render_error=ValueError("bad"))
+    assert "Async PNG Writer: OFF" in _text(h.run()[3])
+
+
+def test_ffmpeg_time_recorded_when_stitch_raises_and_job_continues(tmp_path, monkeypatch):
+    (tmp_path / "a").mkdir()
+    h = Harness(tmp_path / "a", monkeypatch, ffmpeg=RuntimeError("no ffmpeg"))
+    out = h.run()
+    text = _text(out[3])
+    assert "Status: Completed" in text and "FFmpeg / Video Stitching:" in text
+    assert "Output Duration" not in text  # video_created stays false
+
+
+def test_ffmpeg_timing_excludes_mp4_reading(tmp_path, monkeypatch):
+    (tmp_path / "a").mkdir()
+    h = Harness(tmp_path / "a", monkeypatch)
+    real_open = open
+    mp4_str = str(h.outdir / "v.mp4")
+
+    def slow_open(path, *a, **k):
+        if str(path) == mp4_str and "rb" in a:
+            time.sleep(0.5)
+        return real_open(path, *a, **k)
+
+    monkeypatch.setattr("builtins.open", slow_open)
+    out = h.run()
+    monkeypatch.undo()
+    m = re.search(r"FFmpeg / Video Stitching: ([\d.]+) s", _text(out[3]))
+    assert m and float(m.group(1)) < 0.4  # stitch itself sleeps 0.02 s; the 0.5 s read is excluded
+
+
+def test_ffmpeg_not_invoked_is_omitted(tmp_path, monkeypatch):
+    (tmp_path / "a").mkdir()
+    h = Harness(tmp_path / "a", monkeypatch)
+    h.mod.get_ffmpeg_paths = lambda *a: (_ for _ in ()).throw(RuntimeError("paths"))
+    assert "FFmpeg" not in _text(h.run()[3])
+
+
+def test_post_processing_failure_report_closes_total_and_pipeline(tmp_path, monkeypatch):
+    (tmp_path / "a").mkdir()
+    h = Harness(tmp_path / "a", monkeypatch, async_setting=True, post_error=OSError("disk full C:\\secret\\x"))
+    out = h.run()
+    text = _text(out[3])
+    assert out[0] is None and "Status: Failed" in text and "Note: Error: OSError: disk full <path>" in text
+    assert "Total Job Time:" in text and "Async PNG Writer: ON" in text and "Frames: 4" in text
+    assert h.close_calls == 1 and "complete_job" not in h.calls and "fail_job" in h.calls
+
+
+def test_gif_failure_is_reported(tmp_path, monkeypatch):
+    (tmp_path / "a").mkdir()
+    h = Harness(tmp_path / "a", monkeypatch, make_gif=True, post_error=RuntimeError("gifski broke"))
+    text = _text(h.run()[3])
+    assert "Status: Failed" in text and "gifski broke" in text and h.close_calls == 1
+
+
+def test_cleanup_failure_does_not_mask_original_exception(tmp_path, monkeypatch):
+    (tmp_path / "a").mkdir()
+    h = Harness(tmp_path / "a", monkeypatch, post_error=OSError("original"), close_error=RuntimeError("close broke"))
+    text = _text(h.run()[3])
+    assert "original" in text and "close broke" not in text
+    (tmp_path / "b").mkdir()
+    h = Harness(tmp_path / "b", monkeypatch, render_error=ValueError("render original"), close_error=RuntimeError("close broke"))
+    text = _text(h.run()[3])
+    assert "render original" in text and "close broke" not in text
+
+
+def test_close_failure_alone_is_a_failed_job(tmp_path, monkeypatch):
+    (tmp_path / "a").mkdir()
+    h = Harness(tmp_path / "a", monkeypatch, close_error=RuntimeError("close broke"))
+    out = h.run()
+    text = _text(out[3])
+    assert out[0] is None and "Status: Failed" in text and "close broke" in text and "complete_job" not in h.calls
+    assert "Frames: 3" in text  # writer OFF: 3 published frames; depth map and .part excluded
 
 
 # --------------------------------------------------------------------------- UI wiring + Copy action

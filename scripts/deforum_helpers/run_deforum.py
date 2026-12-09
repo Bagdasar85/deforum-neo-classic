@@ -18,7 +18,6 @@ import os
 import shutil
 import traceback
 import gc
-import time
 import torch
 import modules.shared as shared
 from modules.sd_models import forge_model_reload, FakeInitialModel
@@ -47,10 +46,11 @@ last_vid_data = None
 PNG_WRITER_DRAIN_TIMEOUT = 600  # seconds; a drain that times out fails the job instead of reporting success
 
 
-def _failed_report_html(timing, note, writer=None):
+def _failed_report_html(timing, note, writer=None, frames=None, async_writer=None):
     """Report HTML for a failed job (shown in the same fixed report slot; the traceback stays in the console).
 
     Closes the still-open intervals at the failure point and includes whatever was measured so far.
+    ``async_writer`` is the actual per-job writer state (True/False), or None when the job state is unknown.
     """
     timing.stop('render_loop')
     timing.stop('total')
@@ -60,7 +60,26 @@ def _failed_report_html(timing, note, writer=None):
             writer_stats = writer.stats()
         except Exception:
             writer_stats = None
-    return failure_report(note, timing, writer_stats).to_html()
+    return failure_report(note, timing, writer_stats, frames=frames, async_writer=async_writer).to_html()
+
+
+def _count_frames(args, root):
+    """Finished frame PNGs of this run, or None when the directory/timestring is unavailable (never raises)."""
+    try:
+        return count_produced_frames(args.outdir, root.timestring)
+    except Exception:
+        return None
+
+
+def _close_pipeline(p):
+    """Close the pipeline; returns the exception (traceback printed to the console) instead of raising, else None."""
+    try:
+        p.close()
+    except Exception as close_error:
+        print(f"{ORANGE}WARNING:{RESET_COLOR} pipeline close failed: {close_error}")
+        traceback.print_exc()
+        return close_error
+    return None
 
 
 def run_deforum(*args):
@@ -225,109 +244,127 @@ def run_deforum(*args):
             shared.opts.data["eta_ddim"] = root.initial_ddim_eta
             shared.opts.data["eta_ancestral"] = root.initial_ancestral_eta
 
+        async_writer_used = png_writer is not None  # actual per-job state: an AsyncPngWriter instance was created
         if job_failure is not None:
             # Returned after the finally block so the PNG writer has been drained/shut down and its stats are complete.
-            return None, None, None, _failed_report_html(timing, f"{type(job_failure).__name__}: {job_failure}", png_writer)
+            _close_pipeline(p)  # attempted on failure too; never masks job_failure
+            return None, None, None, _failed_report_html(timing, f"{type(job_failure).__name__}: {job_failure}", png_writer,
+                                                         frames=_count_frames(args, root), async_writer=async_writer_used)
 
-        JobStatusTracker().update_phase(job_id, DeforumJobPhase.POST_PROCESSING)
-
-        if video_args.store_frames_in_ram:
-            dump_frames_cache(root)
-
-        # Produced frames = finished frame PNGs of this run on disk (async writes are drained, RAM-cached frames dumped).
-        produced_frames = count_produced_frames(args.outdir, root.timestring)
-        video_created = False
-        
-        from base64 import b64encode
-        
-        # Delete folder with duplicated imgs from OS temp folder
-        shutil.rmtree(root.tmp_deforum_run_duplicated_folder, ignore_errors=True)
-
-        # Decide whether we need to try and frame interpolate later
-        need_to_frame_interpolate = False
-        if video_args.frame_interpolation_engine != "None" and not video_args.skip_video_creation and not video_args.store_frames_in_ram:
-            need_to_frame_interpolate = True
-            
-        if video_args.skip_video_creation:
-            print("\nSkipping video creation, uncheck 'Skip video creation' in 'Output' tab if you want to get a video too :)")
-        else:
-            # Stitch video using ffmpeg!
-            try:
-                f_location, f_crf, f_preset = get_ffmpeg_params() # get params for ffmpeg exec
-                image_path, mp4_path, real_audio_track, srt_path = get_ffmpeg_paths(args.outdir, root.timestring, anim_args, video_args)
-                ffmpeg_started = time.perf_counter()  # FFmpeg / Video Stitching: the ffmpeg_stitch_video() invocation only
-                ffmpeg_stitch_video(ffmpeg_location=f_location, fps=video_args.fps, outmp4_path=mp4_path, stitch_from_frame=0, stitch_to_frame=anim_args.max_frames, imgs_path=image_path, add_soundtrack=video_args.add_soundtrack, audio_path=real_audio_track, crf=f_crf, preset=f_preset, srt_path=srt_path)
-                ffmpeg_elapsed = time.perf_counter() - ffmpeg_started
-                mp4 = open(mp4_path, 'rb').read()
-                timing.add('ffmpeg', ffmpeg_elapsed)  # recorded only when a video was actually produced
-                video_created = True
-                data_url = f"data:video/mp4;base64, {b64encode(mp4).decode()}"
-                global last_vid_data
-                last_vid_data = f'<video controls loop><source src="{data_url}" type="video/mp4"></video>'
-            except Exception as e:
-                if need_to_frame_interpolate:
-                    print(f"FFMPEG DID NOT STITCH ANY VIDEO. However, you requested to frame interpolate  - so we will continue to frame interpolation, but you'll be left only with the interpolated frames and not a video, since ffmpeg couldn't run. Original ffmpeg error: {e}")
-                else:
-                    print(f"** FFMPEG DID NOT STITCH ANY VIDEO ** Error: {e}")
-                pass
-              
-        if video_args.make_gif and not video_args.skip_video_creation and not video_args.store_frames_in_ram:
-            make_gifski_gif(imgs_raw_path = args.outdir, imgs_batch_id = root.timestring, fps = video_args.fps, models_folder = root.models_path, current_user_os = root.current_user_os)
-        
-        # Upscale video once generation is done:
-        if video_args.r_upscale_video and not video_args.skip_video_creation and not video_args.store_frames_in_ram:
-            # out mp4 path is defined in make_upscale func
-            make_upscale_v2(upscale_factor = video_args.r_upscale_factor, upscale_model = video_args.r_upscale_model, keep_imgs = video_args.r_upscale_keep_imgs, imgs_raw_path = args.outdir, imgs_batch_id = root.timestring, fps = video_args.fps, deforum_models_path = root.models_path, current_user_os = root.current_user_os, ffmpeg_location=f_location, stitch_from_frame=0, stitch_to_frame=anim_args.max_frames, ffmpeg_crf=f_crf, ffmpeg_preset=f_preset, add_soundtrack = video_args.add_soundtrack ,audio_path=real_audio_track, srt_path=srt_path)
-
-        # FRAME INTERPOLATION TIME
-        if need_to_frame_interpolate: 
-            print(f"Got a request to *frame interpolate* using {video_args.frame_interpolation_engine}")
-            path_to_interpolate = args.outdir
-            
-            upscaled_folder_path = os.path.join(args.outdir, f"{root.timestring}_upscaled")
-            use_upscaled_images = video_args.frame_interpolation_use_upscaled and os.path.exists(upscaled_folder_path) and len(os.listdir(upscaled_folder_path)) > 1
-            if use_upscaled_images:
-                print(f"Using upscaled images for frame interpolation.")
-                path_to_interpolate = upscaled_folder_path
-            
-            ouput_vid_path = process_video_interpolation(frame_interpolation_engine=video_args.frame_interpolation_engine, frame_interpolation_x_amount=video_args.frame_interpolation_x_amount,frame_interpolation_slow_mo_enabled=video_args.frame_interpolation_slow_mo_enabled, frame_interpolation_slow_mo_amount=video_args.frame_interpolation_slow_mo_amount, orig_vid_fps=video_args.fps, deforum_models_path=root.models_path, real_audio_track=real_audio_track, raw_output_imgs_path=path_to_interpolate, img_batch_id=root.timestring, ffmpeg_location=f_location, ffmpeg_crf=f_crf, ffmpeg_preset=f_preset, keep_interp_imgs=video_args.frame_interpolation_keep_imgs, orig_vid_name=None, resolution=None, srt_path=srt_path)
-
-            # If the interpolated video was stitched from the upscaled frames, the video needs to be moved
-            # out of the upscale directory.
-            if use_upscaled_images and ouput_vid_path and os.path.exists(ouput_vid_path):
-                ouput_vid_path_final = os.path.join(args.outdir, Path(ouput_vid_path).stem + "_upscaled.mp4")
-                print(f"Moving upscaled, interpolated vid from {ouput_vid_path} to {ouput_vid_path_final}")
-                shutil.move(ouput_vid_path, ouput_vid_path_final)
-
-        if video_args.delete_imgs and not video_args.skip_video_creation:
-            handle_imgs_deletion(vid_path=mp4_path, imgs_folder_path=args.outdir, batch_id=root.timestring)
-
-        if video_args.delete_input_frames:
-            # Check if the path exists
-            if os.path.exists(os.path.join(args.outdir, 'inputframes')):
-                print(f"Deleting inputframes")
-                handle_input_frames_deletion(imgs_folder_path=os.path.join(args.outdir, 'inputframes'))
-            # Now do CN input frame deletion
-            cn_inputframes_list = [os.path.join(args.outdir, f'controlnet_{i}_inputframes') for i in range(1, num_of_models + 1)]
-            handle_cn_frames_deletion(cn_inputframes_list)
-
-        root.initial_info = (root.initial_info or " ") + f"\n The animation is stored in {args.outdir}"
-        reset_frames_cache(root)  # cleanup the RAM in any case
-        processed = Processed(p, [root.first_frame], 0, root.initial_info)
-
-        shared.total_tqdm.clear()
-
-        generation_info_js = processed.js()
-
-        if shared.opts.data.get("deforum_enable_persistent_settings", False):
-            persistent_sett_path = shared.opts.data.get("deforum_persistent_settings_path")
-            save_settings_from_animation_run(args, anim_args, parseq_args, loop_args, controlnet_args, freeu_args, kohya_hrfix_args, video_args, root, persistent_sett_path, wan_args)
-
-        # Close the pipeline, not to interfere with ControlNet
+        produced_frames = None
+        post_failure = None
+        close_error = None
         try:
-            p.close()
+            JobStatusTracker().update_phase(job_id, DeforumJobPhase.POST_PROCESSING)
+
+            if video_args.store_frames_in_ram:
+                dump_frames_cache(root)
+
+            # Produced frames = finished frame PNGs of this run on disk (async writes are drained, RAM-cached frames dumped).
+            produced_frames = count_produced_frames(args.outdir, root.timestring)  # captured once; kept if a later step fails
+            video_created = False
+        
+            from base64 import b64encode
+        
+            # Delete folder with duplicated imgs from OS temp folder
+            shutil.rmtree(root.tmp_deforum_run_duplicated_folder, ignore_errors=True)
+
+            # Decide whether we need to try and frame interpolate later
+            need_to_frame_interpolate = False
+            if video_args.frame_interpolation_engine != "None" and not video_args.skip_video_creation and not video_args.store_frames_in_ram:
+                need_to_frame_interpolate = True
+            
+            if video_args.skip_video_creation:
+                print("\nSkipping video creation, uncheck 'Skip video creation' in 'Output' tab if you want to get a video too :)")
+            else:
+                # Stitch video using ffmpeg!
+                try:
+                    f_location, f_crf, f_preset = get_ffmpeg_params() # get params for ffmpeg exec
+                    image_path, mp4_path, real_audio_track, srt_path = get_ffmpeg_paths(args.outdir, root.timestring, anim_args, video_args)
+                    with timing.measure('ffmpeg'):  # FFmpeg / Video Stitching: the ffmpeg_stitch_video() invocation only (also when it raises)
+                        ffmpeg_stitch_video(ffmpeg_location=f_location, fps=video_args.fps, outmp4_path=mp4_path, stitch_from_frame=0, stitch_to_frame=anim_args.max_frames, imgs_path=image_path, add_soundtrack=video_args.add_soundtrack, audio_path=real_audio_track, crf=f_crf, preset=f_preset, srt_path=srt_path)
+                    mp4 = open(mp4_path, 'rb').read()
+                    video_created = True
+                    data_url = f"data:video/mp4;base64, {b64encode(mp4).decode()}"
+                    global last_vid_data
+                    last_vid_data = f'<video controls loop><source src="{data_url}" type="video/mp4"></video>'
+                except Exception as e:
+                    if need_to_frame_interpolate:
+                        print(f"FFMPEG DID NOT STITCH ANY VIDEO. However, you requested to frame interpolate  - so we will continue to frame interpolation, but you'll be left only with the interpolated frames and not a video, since ffmpeg couldn't run. Original ffmpeg error: {e}")
+                    else:
+                        print(f"** FFMPEG DID NOT STITCH ANY VIDEO ** Error: {e}")
+                    pass
+              
+            if video_args.make_gif and not video_args.skip_video_creation and not video_args.store_frames_in_ram:
+                make_gifski_gif(imgs_raw_path = args.outdir, imgs_batch_id = root.timestring, fps = video_args.fps, models_folder = root.models_path, current_user_os = root.current_user_os)
+        
+            # Upscale video once generation is done:
+            if video_args.r_upscale_video and not video_args.skip_video_creation and not video_args.store_frames_in_ram:
+                # out mp4 path is defined in make_upscale func
+                make_upscale_v2(upscale_factor = video_args.r_upscale_factor, upscale_model = video_args.r_upscale_model, keep_imgs = video_args.r_upscale_keep_imgs, imgs_raw_path = args.outdir, imgs_batch_id = root.timestring, fps = video_args.fps, deforum_models_path = root.models_path, current_user_os = root.current_user_os, ffmpeg_location=f_location, stitch_from_frame=0, stitch_to_frame=anim_args.max_frames, ffmpeg_crf=f_crf, ffmpeg_preset=f_preset, add_soundtrack = video_args.add_soundtrack ,audio_path=real_audio_track, srt_path=srt_path)
+
+            # FRAME INTERPOLATION TIME
+            if need_to_frame_interpolate: 
+                print(f"Got a request to *frame interpolate* using {video_args.frame_interpolation_engine}")
+                path_to_interpolate = args.outdir
+            
+                upscaled_folder_path = os.path.join(args.outdir, f"{root.timestring}_upscaled")
+                use_upscaled_images = video_args.frame_interpolation_use_upscaled and os.path.exists(upscaled_folder_path) and len(os.listdir(upscaled_folder_path)) > 1
+                if use_upscaled_images:
+                    print(f"Using upscaled images for frame interpolation.")
+                    path_to_interpolate = upscaled_folder_path
+            
+                ouput_vid_path = process_video_interpolation(frame_interpolation_engine=video_args.frame_interpolation_engine, frame_interpolation_x_amount=video_args.frame_interpolation_x_amount,frame_interpolation_slow_mo_enabled=video_args.frame_interpolation_slow_mo_enabled, frame_interpolation_slow_mo_amount=video_args.frame_interpolation_slow_mo_amount, orig_vid_fps=video_args.fps, deforum_models_path=root.models_path, real_audio_track=real_audio_track, raw_output_imgs_path=path_to_interpolate, img_batch_id=root.timestring, ffmpeg_location=f_location, ffmpeg_crf=f_crf, ffmpeg_preset=f_preset, keep_interp_imgs=video_args.frame_interpolation_keep_imgs, orig_vid_name=None, resolution=None, srt_path=srt_path)
+
+                # If the interpolated video was stitched from the upscaled frames, the video needs to be moved
+                # out of the upscale directory.
+                if use_upscaled_images and ouput_vid_path and os.path.exists(ouput_vid_path):
+                    ouput_vid_path_final = os.path.join(args.outdir, Path(ouput_vid_path).stem + "_upscaled.mp4")
+                    print(f"Moving upscaled, interpolated vid from {ouput_vid_path} to {ouput_vid_path_final}")
+                    shutil.move(ouput_vid_path, ouput_vid_path_final)
+
+            if video_args.delete_imgs and not video_args.skip_video_creation:
+                handle_imgs_deletion(vid_path=mp4_path, imgs_folder_path=args.outdir, batch_id=root.timestring)
+
+            if video_args.delete_input_frames:
+                # Check if the path exists
+                if os.path.exists(os.path.join(args.outdir, 'inputframes')):
+                    print(f"Deleting inputframes")
+                    handle_input_frames_deletion(imgs_folder_path=os.path.join(args.outdir, 'inputframes'))
+                # Now do CN input frame deletion
+                cn_inputframes_list = [os.path.join(args.outdir, f'controlnet_{i}_inputframes') for i in range(1, num_of_models + 1)]
+                handle_cn_frames_deletion(cn_inputframes_list)
+
+            root.initial_info = (root.initial_info or " ") + f"\n The animation is stored in {args.outdir}"
+            reset_frames_cache(root)  # cleanup the RAM in any case
+            processed = Processed(p, [root.first_frame], 0, root.initial_info)
+
+            shared.total_tqdm.clear()
+
+            generation_info_js = processed.js()
+
+            if shared.opts.data.get("deforum_enable_persistent_settings", False):
+                persistent_sett_path = shared.opts.data.get("deforum_persistent_settings_path")
+                save_settings_from_animation_run(args, anim_args, parseq_args, loop_args, controlnet_args, freeu_args, kohya_hrfix_args, video_args, root, persistent_sett_path, wan_args)
+
         except Exception as e:
-            ...
+            post_failure = e
+            timing.stop('total')  # Total Job Time closes at the actual failure boundary
+            print("\n*START OF TRACEBACK*")
+            traceback.print_exc()
+            print("*END OF TRACEBACK*\n")
+        finally:
+            close_error = _close_pipeline(p)  # Close the pipeline, not to interfere with ControlNet (success and failure)
+
+        if post_failure is None and close_error is not None:
+            post_failure = close_error  # a close failure on its own is a job failure; it never masks an earlier one
+            timing.stop('total')
+        if post_failure is not None:
+            JobStatusTracker().fail_job(job_id, error_type="RETRYABLE", message="Post-processing error.")
+            if produced_frames is None:
+                produced_frames = _count_frames(args, root)
+            return None, None, None, _failed_report_html(timing, f"{type(post_failure).__name__}: {post_failure}", png_writer,
+                                                         frames=produced_frames, async_writer=async_writer_used)
 
         if (not shared.state.interrupted):
             JobStatusTracker().complete_job(root.job_id)
@@ -337,7 +374,7 @@ def run_deforum(*args):
         status = STATUS_INTERRUPTED if shared.state.interrupted else STATUS_COMPLETED
         writer_stats = png_writer.stats() if png_writer is not None else None
         report_html = build_report(status, timing, writer_stats, frames=produced_frames, fps=video_args.fps,
-                                   video_created=video_created).to_html()
+                                   video_created=video_created, async_writer=async_writer_used).to_html()
 
     # The 4th output (html_info) is the compact Generation Report; generation_info_js keeps the generation metadata.
     return processed.images, root.timestring, generation_info_js, report_html
