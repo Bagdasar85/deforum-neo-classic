@@ -86,9 +86,12 @@ def on_ui_settings():
            "Always write keyframe subtitle (makes subtitles per second fuzzy, but provides better synchronization. Experimental core only).",
            True)
 
-    add_subsection("Deforum Performance Settings")
-    add_cb("deforum_async_png_writer_enabled", "Asynchronous PNG Writing", False,
-           info="Use background PNG encoding and writing for Legacy 2D/3D renders. Experimental.")
+    # The Asynchronous PNG Writing control now lives in the Deforum "Overview" tab. The option itself stays registered
+    # (same key, same persisted value, default OFF) so Forge keeps loading/saving it and opts.set() keeps working.
+    # section[0] is None => Forge's Settings page skips it (no duplicate control); unlike visible=False or
+    # do_not_save=True this does not make opts.set() refuse the change.
+    opts.add_option("deforum_async_png_writer_enabled",
+                    OptionInfo(False, "Asynchronous PNG Writing", gr.Checkbox, section=(None, "Deforum")))
 
     add_subsection("Deforum Preview Settings")
     add_dd("deforum_preview",

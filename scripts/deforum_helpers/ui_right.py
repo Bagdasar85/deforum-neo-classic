@@ -22,6 +22,8 @@ from .run_deforum import run_deforum
 from .settings import save_settings, load_all_settings, load_video_settings, get_default_settings_path, update_settings_path
 from .general_utils import get_deforum_version, get_commit_date
 from .ui_left import setup_deforum_left_side_ui
+from .ui_overview import (OVERVIEW_FIELDS, get_startup_banner, mirror_components, overview_updates_from,
+                          wire_overview_sync, sync_initial_values)
 from scripts.deforum_extend_paths import deforum_sys_extend
 import gradio as gr
 import os
@@ -29,6 +31,7 @@ import os
 def on_ui_tabs():
     # extend paths using sys.path.extend so we can access all of our files and folders
     deforum_sys_extend()
+    print(get_startup_banner())  # application version + Git SHA in the Forge startup log
     # set text above generate button
     style = '"text-align:center;font-weight:bold;margin-bottom:0em"'
     extension_url = "https://github.com/Tok/sd-forge-deforum"
@@ -151,10 +154,19 @@ def on_ui_tabs():
             settings_path.value = path
             return load_all_settings(*args)
             
+        # Overview mirrors (UI-only, not canonical) are refreshed from the same loader result.
+        overview = components['overview']
+        overview_mirrors = mirror_components(overview)
+        settings_names = get_settings_component_names()
+
+        def load_all_with_overview(*args):
+            res = list(path_updating_load_settings(*args))
+            return res + overview_updates_from(res, settings_names)
+
         load_settings_btn.click(
-            fn=wrap_gradio_call(path_updating_load_settings),
+            fn=wrap_gradio_call(load_all_with_overview),
             inputs=[settings_path] + settings_component_list,
-            outputs=settings_component_list,
+            outputs=settings_component_list + overview_mirrors,
         )
 
         # Paste & Load: the browser clipboard is read client-side (js runs BEFORE fn and its return value replaces the
@@ -193,12 +205,20 @@ def on_ui_tabs():
                 return [path] + [gr.update() for _ in range(n_outputs - 1)]
             return [path] + list(load_all_settings(path, *args[1:]))
 
-        paste_load_btn.click(
-            fn=wrap_gradio_call(paste_and_load_settings),
-            _js=paste_load_js,
-            inputs=[settings_path] + settings_component_list,
-            outputs=[settings_path] + settings_component_list,
-        )
+        def paste_and_load_with_overview(*args):
+            # Single behaviour for both Paste & Load entry points; only the fan-out to the second path field and the
+            # Overview mirrors is added on top of paste_and_load_settings (which keeps its own n_outputs arity).
+            res = list(paste_and_load_settings(*args))
+            return [res[0], res[0]] + res[1:] + overview_updates_from(res[1:], settings_names)
+
+        paste_outputs = [settings_path, overview['settings_path']] + settings_component_list + overview_mirrors
+        for _paste_btn, _path_field in ((paste_load_btn, settings_path), (overview['paste_load_btn'], overview['settings_path'])):
+            _paste_btn.click(
+                fn=wrap_gradio_call(paste_and_load_with_overview),
+                _js=paste_load_js,
+                inputs=[_path_field] + settings_component_list,
+                outputs=paste_outputs,
+            )
 
         # Create a path update function for video settings
         def path_updating_load_video_settings(*args):
@@ -206,11 +226,21 @@ def on_ui_tabs():
             settings_path.value = path
             return load_video_settings(*args)
             
+        video_settings_names = list(DeforumOutputArgs().keys())
+
+        def load_video_with_overview(*args):
+            res = list(path_updating_load_video_settings(*args))
+            fps_update = overview_updates_from(res, video_settings_names)[OVERVIEW_FIELDS.index('fps')]
+            return res + [fps_update]
+
         load_video_settings_btn.click(
-            fn=wrap_gradio_call(path_updating_load_video_settings),
+            fn=wrap_gradio_call(load_video_with_overview),
             inputs=[settings_path] + video_settings_component_list,
-            outputs=video_settings_component_list,
+            outputs=video_settings_component_list + [overview['fps']],
         )
+
+        # Overview <-> canonical bidirectional sync (user-input callbacks), Seed random, path sync, Async PNG option.
+        wire_overview_sync(overview, components, settings_path)
         
     # handle settings loading on UI launch
     def trigger_load_general_settings():
@@ -245,6 +275,8 @@ def on_ui_tabs():
         for key, value in updated_values.items():
             if key in settings_component_name_to_obj:
                 settings_component_name_to_obj[key].value = value['value']
+        # Mirrors were created with the default values; bring them in line with the just-loaded canonical values.
+        sync_initial_values(overview, components)
     # Always load settings on startup - either from persistent settings path (if enabled),
     # from webui root, or from the extension's default settings
     trigger_load_general_settings()

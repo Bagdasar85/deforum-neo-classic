@@ -83,10 +83,26 @@ def convert_images_from_list(paths, output_dir, format):
             img.save(os.path.join(output_dir, filename))
 
 
-def _read_deploy_info():
+def _extension_root():
+    return os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+def get_app_version(root=None):
+    """Deforum Neo Classic application version, read from the VERSION file in the extension root.
+
+    Independent of Git: works in deployed installs that have no .git folder."""
+    try:
+        with open(os.path.join(root or _extension_root(), 'VERSION'), encoding='utf-8-sig') as f:
+            version = f.read().strip()
+        return version or "Unknown"
+    except Exception:
+        return "Unknown"
+
+
+def _read_deploy_info(root=None):
     """Reads .deforum-deploy.json (written by tools/deployment) for installs that have no .git folder."""
     try:
-        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        root = root or _extension_root()
         with open(os.path.join(root, '.deforum-deploy.json'), encoding='utf-8-sig') as f:
             return json.load(f)
     except Exception:
