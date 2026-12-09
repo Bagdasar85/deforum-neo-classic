@@ -561,6 +561,8 @@ def count_matching_frames(from_folder, img_batch_id):
 def get_matching_frame(f, img_batch_id=None):
     return ('png' in f or 'jpg' in f) and '-' not in f and '_depth_' not in f and ((img_batch_id is not None and f.startswith(img_batch_id) or img_batch_id is None))
 
+PREVIEW_WRITER_WAIT_TIMEOUT = 300  # seconds to wait for queued PNG writes before a preview is skipped
+
 def render_preview(args, anim_args, video_args, root, frame_idx, last_preview_frame):
     is_preview_on = "on" in opts.data.get("deforum_preview", "off").lower()
     preview_interval_frames = opts.data.get("deforum_preview_interval_frames", 50)
@@ -576,7 +578,15 @@ def render_preview(args, anim_args, video_args, root, frame_idx, last_preview_fr
     f_location, f_crf, f_preset = get_ffmpeg_params() # get params for ffmpeg exec
     image_path, mp4_temp_path, real_audio_track, srt_path = get_ffmpeg_paths(args.outdir, root.timestring, anim_args, video_args, "_preview__rendering__")
     mp4_preview_path = mp4_temp_path.replace("_preview__rendering__", "_preview")
+    # With the async PNG writer, frames up to this point may still be queued: capture the writer and a snapshot of the
+    # accepted writes now, and wait for them before FFmpeg reads the frame files.
+    png_writer = getattr(root, 'async_png_writer', None)
+    png_snapshot = png_writer.snapshot() if png_writer is not None else None
     def task():
+        if png_writer is not None:
+            if not png_writer.wait_for(png_snapshot, PREVIEW_WRITER_WAIT_TIMEOUT) or png_writer.has_errors():
+                print(f"--! Skipping preview video on frame {frame_idx} (PNG writer failed or did not finish in time)")
+                return
         if os.path.exists(mp4_temp_path):
             print(f"--! Skipping preview video on frame {frame_idx} (previous preview still rendering to {mp4_temp_path}...")            
         else:

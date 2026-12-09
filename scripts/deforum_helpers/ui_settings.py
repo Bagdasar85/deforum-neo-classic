@@ -33,8 +33,10 @@ def on_ui_settings():
     def _def(is_visible=True, choices=None, minimum=None, maximum=None):
         return {"interactive": True, "visible": is_visible, "choices": choices, "minimum": minimum, "maximum": maximum}
 
-    def add(name, description, default_value, component=None, definition=None):
+    def add(name, description, default_value, component=None, definition=None, info=None):
         opt_info = OptionInfo(default_value, description, component, definition, section=section)
+        if info:
+            opt_info = opt_info.info(info)
         opts.add_option(name, opt_info)
 
     def add_subsection(title):
@@ -46,8 +48,8 @@ def on_ui_settings():
         # The uuid4 is just a random bs string, signaling that there's nothing relevant to be set or read here.
         opts.add_option("deforum_" + str(uuid.uuid4()), opt_info)
 
-    def add_cb(name, description, default_value=False):
-        add(name, description, default_value, gr.Checkbox)
+    def add_cb(name, description, default_value=False, info=None):
+        add(name, description, default_value, gr.Checkbox, info=info)
 
     def add_dd(name, description, default_value, choices):
         add(name, description, default_value, gr.Dropdown, _def(choices=choices))
@@ -83,6 +85,10 @@ def on_ui_settings():
     add_cb("deforum_always_write_keyframe_subtitle",
            "Always write keyframe subtitle (makes subtitles per second fuzzy, but provides better synchronization. Experimental core only).",
            True)
+
+    add_subsection("Deforum Performance Settings")
+    add_cb("deforum_async_png_writer_enabled", "Asynchronous PNG Writing", False,
+           info="Use background PNG encoding and writing for Legacy 2D/3D renders. Experimental.")
 
     add_subsection("Deforum Preview Settings")
     add_dd("deforum_preview",

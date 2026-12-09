@@ -24,6 +24,7 @@ from modules.sd_models import forge_model_reload, FakeInitialModel
 from modules.processing import Processed, StableDiffusionProcessingImg2Img
 from .args import get_component_names, process_args
 from .deforum_tqdm import DeforumTQDM
+from .async_png_writer import AsyncPngWriter, should_use_async_png_writer
 from .save_images import dump_frames_cache, reset_frames_cache
 from .frame_interpolation import process_video_interpolation
 from .general_utils import get_deforum_version, get_commit_date
@@ -40,6 +41,8 @@ from scripts.deforum_api_models import DeforumJobPhase
 
 # this global param will contain the latest generated video HTML-data-URL info (for preview inside the UI when needed)
 last_vid_data = None
+
+PNG_WRITER_DRAIN_TIMEOUT = 600  # seconds; a drain that times out fails the job instead of reporting success
 
 def run_deforum(*args):
     print("Starting Deforum...")
@@ -116,10 +119,16 @@ def run_deforum(*args):
         if not is_use_experimental_render_core(anim_args):  # The experimental core provides its own tqdm directly.
             shared.total_tqdm = DeforumTQDM(args, anim_args, parseq_args, video_args)
 
+        png_writer = None
         try:  # dispatch to appropriate renderer
             JobStatusTracker().update_phase(job_id, DeforumJobPhase.GENERATING)
             JobStatusTracker().update_output_info(job_id, outdir=args.outdir, timestring=root.timestring)
             if anim_args.animation_mode == '2D' or anim_args.animation_mode == '3D':
+                if should_use_async_png_writer(shared.opts.data.get("deforum_async_png_writer_enabled", False),
+                                               anim_args.animation_mode, is_use_experimental_render_core(anim_args),
+                                               video_args.store_frames_in_ram):
+                    png_writer = AsyncPngWriter()
+                    root.async_png_writer = png_writer
                 if anim_args.use_mask_video: 
                     render_animation_with_video_mask(args, anim_args, video_args, parseq_args, loop_args, controlnet_args, freeu_args, kohya_hrfix_args, root)  # allow mask video without an input video
                 else:    
@@ -159,6 +168,11 @@ def run_deforum(*args):
                     raise
             else:
                 print('Other modes are not available yet!')
+            if png_writer is not None:
+                # All accepted PNG writes must be published (and error free) before FFmpeg / POST_PROCESSING.
+                if not png_writer.drain(PNG_WRITER_DRAIN_TIMEOUT):
+                    raise RuntimeError(f"Timed out after {PNG_WRITER_DRAIN_TIMEOUT}s waiting for background PNG writes to finish.")
+                png_writer.raise_if_failed()
         except Exception as e:
             JobStatusTracker().fail_job(job_id, error_type="RETRYABLE", message="Generation error.")
             print("\n*START OF TRACEBACK*")
@@ -168,6 +182,13 @@ def run_deforum(*args):
             print(f"Error: {e}. Please, check your schedules/ init values.")
             return None, None, None, f"Error: '{e}'. Before reporting, please check your schedules/ init values. Full error message is in your terminal/ cli."
         finally:
+            if png_writer is not None:
+                root.async_png_writer = None
+                try:  # never mask the original exception; drains accepted writes and joins the workers
+                    if not png_writer.shutdown(PNG_WRITER_DRAIN_TIMEOUT):
+                        print(f"{ORANGE}WARNING:{RESET_COLOR} PNG writer threads did not stop in time.")
+                except Exception as shutdown_error:
+                    print(f"{ORANGE}WARNING:{RESET_COLOR} PNG writer shutdown failed: {shutdown_error}")
             shared.total_tqdm = tqdm_backup
             # reset shared.opts.data vals to what they were before we started the animation. Else they will stick to the last value - it actually updates webui settings (config.json)
             shared.opts.data["CLIP_stop_at_last_layers"] = root.initial_clipskip

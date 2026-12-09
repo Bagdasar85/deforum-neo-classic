@@ -432,7 +432,12 @@ def render_animation(args, anim_args, video_args, parseq_args, loop_args, contro
                 filename = f"{root.timestring}_{tween_frame_idx:09}.png"
                 # Validate image before saving to prevent OpenCV assertion errors
                 if img is not None and hasattr(img, 'shape') and img.size > 0:
-                    cv2.imwrite(os.path.join(args.outdir, filename), img)
+                    async_writer = getattr(root, 'async_png_writer', None)
+                    if async_writer is not None:
+                        # no copy: `img` is only ever rebound to new arrays afterwards, never mutated in place
+                        async_writer.submit_cv2(img, os.path.join(args.outdir, filename))
+                    else:
+                        cv2.imwrite(os.path.join(args.outdir, filename), img)
                 else:
                     print(f"Warning: Skipping save for frame {tween_frame_idx} - invalid or empty image")
                 if anim_args.save_depth_maps:
