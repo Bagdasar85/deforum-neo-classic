@@ -15,6 +15,7 @@ import datetime
 # Contact the authors: https://deforum.github.io/
 
 import hashlib
+import json
 import os
 import shutil
 
@@ -82,15 +83,39 @@ def convert_images_from_list(paths, output_dir, format):
             img.save(os.path.join(output_dir, filename))
 
 
+def _read_deploy_info():
+    """Reads .deforum-deploy.json (written by tools/deployment) for installs that have no .git folder."""
+    try:
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        with open(os.path.join(root, '.deforum-deploy.json'), encoding='utf-8-sig') as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
 def get_deforum_version():
     ext = _get_extension_info()
-    return ext.version if ext else "Unknown"
+    version = getattr(ext, 'version', None) if ext else None
+    if version:
+        return version
+    info = _read_deploy_info()
+    if info and info.get('sha'):
+        return str(info['sha'])[:8]
+    return "Unknown"
 
 
 def get_commit_date():
     ext = _get_extension_info()
-    formatted = datetime.datetime.fromtimestamp(ext.commit_date)
-    return formatted if ext else "Unknown"
+    timestamp = getattr(ext, 'commit_date', None) if ext else None
+    if timestamp:
+        try:
+            return datetime.datetime.fromtimestamp(timestamp)
+        except (TypeError, ValueError, OSError):
+            pass
+    info = _read_deploy_info()
+    if info and info.get('deployedAt'):
+        return f"{info['deployedAt']} (deployed)"
+    return "Unknown"
 
 
 def _get_extension_info():
