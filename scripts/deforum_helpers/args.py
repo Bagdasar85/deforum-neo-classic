@@ -777,7 +777,7 @@ def DeforumArgs():
             "step": 4,
             "value": 720,
         },
-        "show_info_on_ui": True,
+        "show_info_on_ui": False,
         "tiling": {
             "label": "Tiling",
             "type": "checkbox",

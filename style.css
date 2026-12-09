@@ -195,6 +195,15 @@ Contact the authors: https://deforum.github.io/
 #tab_deforum_interface .panel {
 	border-color: var(--neo-border);
 }
+/* Ordinary component wrappers sit directly on the graphite surface (no darker patches behind labels/controls).
+   --block-background-fill itself is kept: Gradio reuses it for dropdown popups, tooltips and overlays.
+   Accordions (blocks that own a .label-wrap header) keep the panel surface as intentional grouping. */
+#tab_deforum_interface .block {
+	background: transparent;
+}
+#tab_deforum_interface .block:has(> .label-wrap) {
+	background: var(--block-background-fill);
+}
 #tab_deforum_interface textarea,
 #tab_deforum_interface input[type="text"],
 #tab_deforum_interface input[type="number"] {
