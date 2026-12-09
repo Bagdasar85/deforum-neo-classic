@@ -149,13 +149,13 @@ def setup_deforum_left_side_ui():
             controlnet_dict = setup_controlnet_ui()  # ControlNet tab
             tab_freeu_params = get_tab_freeu(dfu)  # FreeU tab
             tab_kohya_hrfix_params = get_tab_kohya_hrfix(dku)  # Kohya tab
-            # Re-enable Wan tab (UI only, imports still isolated)
-            from .ui_elements import get_tab_wan
-            tab_wan_params = get_tab_wan(dw)  # Re-enable Wan tab
             tab_hybrid_params = get_tab_hybrid(da)  # Hybrid tab
             tab_output_params = get_tab_output(da, dv)  # Output tab
+            # Advanced tab (Distribution, Wan Video, Camera Shakify, Parseq) - Wan imports still isolated
+            from .ui_elements import get_tab_advanced
+            tab_advanced_params = get_tab_advanced(d, da, dp, dw)  # Advanced tab
             # add returned gradio elements from main tabs to locals()
-            for key, value in {**tab_run_params, **tab_keyframes_params, **tab_prompts_params, **tab_init_params, **controlnet_dict, **tab_freeu_params, **tab_kohya_hrfix_params, **tab_wan_params, **tab_hybrid_params, **tab_output_params}.items():
+            for key, value in {**tab_run_params, **tab_keyframes_params, **tab_prompts_params, **tab_init_params, **controlnet_dict, **tab_freeu_params, **tab_kohya_hrfix_params, **tab_hybrid_params, **tab_output_params, **tab_advanced_params}.items():
                 locals()[key] = value
 
     # Gradio's Change functions - hiding and renaming elements based on other elements

@@ -172,7 +172,7 @@ def setup_controlnet_ui_raw():
         selected = dd if dd in cn_models else "None"
         return gr.Dropdown.update(value=selected, choices=cn_models)
 
-    with gr.TabItem(f"{emoji_utils.off()} ControlNet"):
+    with gr.TabItem("ControlNet"):
         gr.Markdown("ControlNet is currently not supported.")
         gr.HTML(controlnet_infotext())
         with gr.Tabs():

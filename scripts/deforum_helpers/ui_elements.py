@@ -65,7 +65,7 @@ def create_row(args, *attrs):
 # unless we have a gr.File inside that row/column, then we use gr.Row()/gr.Column() instead.
 # ******** Important message ********
 def get_tab_run(d, da):
-    with (gr.TabItem(f"{emoji_utils.run()} Run")):  # RUN TAB
+    with (gr.TabItem("Run")):  # RUN TAB
         motion_preview_mode = create_row(d.motion_preview_mode)
         sampler, scheduler, steps = create_row(d, 'sampler', 'scheduler', 'steps')
         W, H = create_row(d, 'W', 'H')
@@ -97,7 +97,7 @@ def get_tab_run(d, da):
 
 def get_tab_keyframes(d, da, dloopArgs):
     components = {}
-    with gr.TabItem(f"{emoji_utils.key()} Keyframes"):  # TODO make a some sort of the original dictionary parsing
+    with gr.TabItem("Keyframes"):  # TODO make a some sort of the original dictionary parsing
         with FormRow():
             with FormColumn(scale=2):
                 animation_mode = create_gr_elem(da.animation_mode)
@@ -122,9 +122,6 @@ def get_tab_keyframes(d, da, dloopArgs):
                 color_correction_factor = create_row(dloopArgs.color_correction_factor)
         # EXTRA SCHEDULES TABS
         with gr.Tabs():
-            with gr.TabItem(f"{emoji_utils.distribution()} Distribution"):
-                keyframe_distribution = create_row(da.keyframe_distribution)
-                create_keyframe_distribution_info_tab()
             with gr.TabItem(f"{emoji_utils.strength()} Strength"):
                 strength_schedule = create_row(da.strength_schedule)
                 keyframe_strength_schedule = create_row(da.keyframe_strength_schedule)
@@ -205,17 +202,6 @@ def get_tab_keyframes(d, da, dloopArgs):
                     perspective_flip_gamma = create_gr_elem(da.perspective_flip_gamma)
                 with FormRow(visible=False) as per_f_f_row:
                     perspective_flip_fv = create_gr_elem(da.perspective_flip_fv)
-
-            with gr.TabItem(f"{emoji_utils.video_camera()} Shakify"):
-                with FormColumn(min_width=220):
-                    create_row(gr.Markdown(f"""
-                        Integrate dynamic camera shake effects into your renders with data sourced from EatTheFutures
-                         'Camera Shakify' Blender plugin. This feature enhances the realism of your animations
-                        by simulating natural camera movements, adding a layer of depth and engagement to your visuals. 
-                    """))
-                    shake_name = create_row(da.shake_name)
-                    shake_intensity = create_row(da.shake_intensity)
-                    shake_speed = create_row(da.shake_speed)
 
             # NOISE INNER TAB
             with gr.TabItem(f"{emoji_utils.wave()} Noise"):
@@ -309,7 +295,7 @@ def get_tab_keyframes(d, da, dloopArgs):
 
 
 def get_tab_prompts(da):
-    with gr.TabItem(f"{emoji_utils.prompts()} Prompts"):
+    with gr.TabItem("Prompts"):
         # PROMPTS INFO ACCORD
         with gr.Accordion(label='*Important* notes on Prompts', elem_id='prompts_info_accord',
                           open=False) as prompts_info_accord:
@@ -375,12 +361,6 @@ def get_tab_init(d, da, dp):
                     mask_contrast_adjust = create_gr_elem(d.mask_contrast_adjust)
                 with FormColumn(min_width=250):
                     mask_brightness_adjust = create_gr_elem(d.mask_brightness_adjust)
-        # PARSEQ INNER-TAB
-        with gr.Tab(f"{emoji_utils.numbers()} Parseq"):
-            gr.HTML(value=get_gradio_html('parseq'))
-            parseq_manifest = create_row(dp.parseq_manifest)
-            parseq_non_schedule_overrides = create_row(dp.parseq_non_schedule_overrides)
-            parseq_use_deltas = create_row(dp.parseq_use_deltas)
     return {k: v for k, v in {**locals(), **vars()}.items()}
 
 
@@ -1008,9 +988,11 @@ The auto-discovery will find your models automatically!
         raise
 
 
-def get_tab_wan(dw: SimpleNamespace):
-    """Wan 2.1 Video Generation Tab - Integrated with Deforum Schedules"""
-    with gr.TabItem(f"{emoji_utils.wan_video()} Wan Video"):
+def get_tab_wan(dw: SimpleNamespace, wrap_in_tab=True):
+    """Wan 2.1 Video Generation Tab - Integrated with Deforum Schedules.
+    wrap_in_tab=False builds the content in the current container (used by Advanced -> Wan Video)."""
+    import contextlib
+    with (gr.TabItem("Wan Video") if wrap_in_tab else contextlib.nullcontext()):
         
         # ESSENTIAL PROMPTS SECTION - TOP PRIORITY
         with gr.Accordion("📝 Wan Video Prompts (REQUIRED)", open=True):
@@ -1780,7 +1762,7 @@ def get_tab_hybrid(da):
 
 
 def get_tab_output(da, dv):
-    with gr.TabItem(f"{emoji_utils.document()} Output", elem_id='output_tab'):
+    with gr.TabItem("Output", elem_id='output_tab'):
         # VID OUTPUT ACCORD
         with gr.Accordion('Video Output Settings', open=True):
             with FormRow() as fps_out_format_row:
@@ -1937,6 +1919,35 @@ def get_tab_output(da, dv):
             ffmpeg_stitch_imgs_but.click(fn=direct_stitch_vid_from_frames,
                                          inputs=[image_path, fps, add_soundtrack, soundtrack_path])
     return {k: v for k, v in {**locals(), **vars()}.items()}
+
+
+def get_tab_advanced(d, da, dp, dw):
+    """Advanced main tab: Distribution, Wan Video, Camera Shakify, Parseq (relocated, components created once)."""
+    components = {}
+    with gr.TabItem("Advanced"):
+        with gr.Tabs():
+            with gr.TabItem("Distribution"):
+                keyframe_distribution = create_row(da.keyframe_distribution)
+                create_keyframe_distribution_info_tab()
+                components['keyframe_distribution'] = keyframe_distribution
+            with gr.TabItem("Wan Video"):
+                components.update(get_tab_wan(dw, wrap_in_tab=False))
+            with gr.TabItem("Camera Shakify"):
+                with FormColumn(min_width=220):
+                    create_row(gr.Markdown(f"""
+                        Integrate dynamic camera shake effects into your renders with data sourced from EatTheFutures
+                         'Camera Shakify' Blender plugin. This feature enhances the realism of your animations
+                        by simulating natural camera movements, adding a layer of depth and engagement to your visuals. 
+                    """))
+                    components['shake_name'] = create_row(da.shake_name)
+                    components['shake_intensity'] = create_row(da.shake_intensity)
+                    components['shake_speed'] = create_row(da.shake_speed)
+            with gr.TabItem("Parseq"):
+                gr.HTML(value=get_gradio_html('parseq'))
+                components['parseq_manifest'] = create_row(dp.parseq_manifest)
+                components['parseq_non_schedule_overrides'] = create_row(dp.parseq_non_schedule_overrides)
+                components['parseq_use_deltas'] = create_row(dp.parseq_use_deltas)
+    return components
 
 
 def create_keyframe_distribution_info_tab():
