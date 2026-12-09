@@ -122,15 +122,15 @@ def get_tab_keyframes(d, da, dloopArgs):
                 color_correction_factor = create_row(dloopArgs.color_correction_factor)
         # EXTRA SCHEDULES TABS
         with gr.Tabs():
-            with gr.TabItem(f"{emoji_utils.strength()} Strength"):
+            with gr.TabItem("Strength", elem_id='deforum_kf_strength_tab'):
                 strength_schedule = create_row(da.strength_schedule)
                 keyframe_strength_schedule = create_row(da.keyframe_strength_schedule)
-            with gr.TabItem(f"{emoji_utils.scale()} CFG"):
+            with gr.TabItem("CFG", elem_id='deforum_kf_cfg_tab'):
                 cfg_scale_schedule = create_row(da.cfg_scale_schedule)
                 distilled_cfg_scale_schedule = create_row(da.distilled_cfg_scale_schedule)
                 enable_clipskip_scheduling = create_row(da.enable_clipskip_scheduling)
                 clipskip_schedule = create_row(da.clipskip_schedule)
-            with gr.TabItem(f"{emoji_utils.seed()} Seed & SubSeed") as subseed_sch_tab:
+            with gr.TabItem("Seed & SubSeed", elem_id='deforum_kf_seed_tab') as subseed_sch_tab:
                 seed_behavior = create_row(d.seed_behavior)
                 with FormRow() as seed_iter_N_row:
                     seed_iter_N = create_row(d.seed_iter_N)
@@ -158,7 +158,7 @@ def get_tab_keyframes(d, da, dloopArgs):
                 checkpoint_schedule = create_row(da.checkpoint_schedule)
         # MOTION INNER TAB
         with gr.Tabs(elem_id='motion_noise_etc'):
-            with gr.TabItem(f"{emoji_utils.bicycle()} Motion") as motion_tab:
+            with gr.TabItem("Motion", elem_id='deforum_kf_motion_tab') as motion_tab:
                 with FormColumn() as only_2d_motion_column:
                     with FormRow(variant="compact"):
                         zoom = create_gr_elem(da.zoom)
@@ -204,7 +204,7 @@ def get_tab_keyframes(d, da, dloopArgs):
                     perspective_flip_fv = create_gr_elem(da.perspective_flip_fv)
 
             # NOISE INNER TAB
-            with gr.TabItem(f"{emoji_utils.wave()} Noise"):
+            with gr.TabItem("Noise", elem_id='deforum_kf_noise_tab'):
                 with FormColumn() as noise_tab_column:
                     noise_type = create_row(da.noise_type)
                     noise_schedule = create_row(da.noise_schedule)
@@ -219,7 +219,7 @@ def get_tab_keyframes(d, da, dloopArgs):
                     enable_noise_multiplier_scheduling = create_row(da.enable_noise_multiplier_scheduling)
                     noise_multiplier_schedule = create_row(da.noise_multiplier_schedule)
             # COHERENCE INNER TAB
-            with gr.TabItem(f"{emoji_utils.palette()} Coherence", open=False) as coherence_accord:
+            with gr.TabItem("Coherence", open=False, elem_id='deforum_kf_coherence_tab') as coherence_accord:
                 color_coherence, color_force_grayscale = create_row(
                     da, 'color_coherence', 'color_force_grayscale')
                 legacy_colormatch = create_row(da.legacy_colormatch)
@@ -254,12 +254,12 @@ def get_tab_keyframes(d, da, dloopArgs):
                 reroll_blank_frames, reroll_patience = create_row(
                     d, 'reroll_blank_frames', 'reroll_patience')
             # ANTI BLUR INNER TAB
-            with gr.TabItem(f"{emoji_utils.broom()} Anti Blur", elem_id='anti_blur_accord') as anti_blur_tab:
+            with gr.TabItem("Anti Blur", elem_id='anti_blur_accord') as anti_blur_tab:
                 amount_schedule = create_row(da.amount_schedule)
                 kernel_schedule = create_row(da.kernel_schedule)
                 sigma_schedule = create_row(da.sigma_schedule)
                 threshold_schedule = create_row(da.threshold_schedule)
-            with gr.TabItem(f"{emoji_utils.hole()} 3D Depth Warping & FOV", elem_id='depth_warp_fov_tab') \
+            with gr.TabItem("3D Depth Warping & FOV", elem_id='depth_warp_fov_tab') \
                     as depth_warp_fov_tab:
 
                 # FIXME this should only be visible if animation mode is "3D".
@@ -1847,7 +1847,7 @@ def get_tab_output(da, dv):
                                                               frame_interpolation_keep_imgs, fps, add_soundtrack,
                                                               soundtrack_path])
         # VIDEO UPSCALE TAB - not built using our args.py at all - all data and params are here and in .upscaling file
-        with gr.TabItem(f"{emoji_utils.up()} Video Upscaling"):
+        with gr.TabItem("Video Upscaling", elem_id='deforum_out_upscale_tab'):
             vid_to_upscale_chosen_file = gr.File(label="Video to Upscale", interactive=True, file_count="single",
                                                  file_types=["video"], elem_id="vid_to_upscale_chosen_file")
             with gr.Column():
@@ -1912,7 +1912,7 @@ def get_tab_output(da, dv):
                                     adapt_block_size, adapt_c, invert, end_blur, midas_weight_vid2depth,
                                     depth_keep_imgs])
         # STITCH FRAMES TO VID TAB
-        with gr.TabItem(f"{emoji_utils.frames()} Frames to Video") as stitch_imgs_to_vid_row:
+        with gr.TabItem("Frames to Video", elem_id='deforum_out_frames_tab') as stitch_imgs_to_vid_row:
             gr.HTML(value=get_gradio_html('frames_to_video'))
             image_path = create_row(dv.image_path)
             ffmpeg_stitch_imgs_but = gr.Button(value="*Stitch frames to video*")

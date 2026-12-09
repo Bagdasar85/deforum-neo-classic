@@ -20,6 +20,7 @@ from .gradio_funcs import change_css, handle_change_functions
 from .args import DeforumArgs, DeforumAnimArgs, ParseqArgs, DeforumOutputArgs, RootArgs, LoopArgs, FreeUArgs, KohyaHRFixArgs, WanArgs
 from .deforum_controlnet import setup_controlnet_ui
 from .ui_overview import build_overview_tab, get_identity_html
+from .ui_icons import TAB_ICONS, tab_icon_style
 from .ui_elements import (get_tab_run, get_tab_keyframes, get_tab_prompts, get_tab_init,
                           get_tab_hybrid, get_tab_output, get_tab_freeu, get_tab_kohya_hrfix)
 
@@ -135,8 +136,10 @@ def setup_deforum_left_side_ui():
         show_info_on_ui = gr.Checkbox(label="Show more info", value=d.show_info_on_ui, interactive=True,
                                       elem_id='deforum_show_info_checkbox', elem_classes=['neo-identity-info'],
                                       container=False, scale=0, min_width=140)
+    # Lucide icons for the nested Keyframes/Output tabs (main tabs stay icon-free); styles target stable tab elem_ids.
+    gr.HTML(tab_icon_style(TAB_ICONS), elem_id='deforum_tab_icon_style', elem_classes=['neo-style-holder'])
     with gr.Blocks():
-        with gr.Tabs():
+        with gr.Tabs(elem_id='deforum_main_tabs'):
             # Overview tab (first/default). Its components are UI mirrors only; they are wired to the canonical
             # components in ui_right and are deliberately NOT part of get_component_names().
             from .settings import get_default_settings_path

@@ -56,10 +56,6 @@ Contact the authors: https://deforum.github.io/
 	justify-content: center;
 }
 
-#tab_deforum_interface .tabs.gradio-tabs.svelte-1g805jl .svelte-vt1mxs.gap {
-	gap:4px !important;
-}
-
 #add_soundtrack .svelte-1p9xokt {
 	padding: 2.25px;
 }
@@ -76,18 +72,150 @@ Contact the authors: https://deforum.github.io/
 
 /* ==========================================================================================================
    Neo Classic visual system. Everything below is scoped to #tab_deforum_interface and dedicated .neo-* classes
-   (set through elem_id/elem_classes). Colors come from the active Forge/Gradio theme variables only.
+   (set through elem_id/elem_classes). The Synth Console palette and Gradio theme-variable overrides are declared
+   on #tab_deforum_interface only, so the global Forge theme and other extensions are untouched.
+   Tabs are addressed through stable elem_ids (#deforum_main_tabs, <tab elem_id>-button), never generated Svelte classes.
    ========================================================================================================== */
 #tab_deforum_interface {
+	/* Spacing scale */
 	--neo-space-1: 4px;
 	--neo-space-2: 8px;
 	--neo-space-3: 12px;
 	--neo-space-4: 16px;
 	--neo-space-5: 24px;
+	/* Dimensions */
 	--neo-control-h: 40px;
 	--neo-radius-control: 8px;
 	--neo-radius-panel: 10px;
 	--neo-col-min: 220px;
+	/* Synth Console palette */
+	--neo-bg-app: #09090E;
+	--neo-bg-panel: #11111F;
+	--neo-bg-raised: #17171F;
+	--neo-bg-inset: #07070B;
+	--neo-accent: #2EE6FF;
+	--neo-accent-2: #A58AF8;
+	--neo-on-accent: #09090E;
+	--neo-text: #E6E6F0;
+	--neo-text-subdued: #9C9CB4;
+	--neo-border: #26263A;
+
+	/* Map the palette onto Gradio theme variables, scoped to this extension only */
+	--body-text-color: var(--neo-text);
+	--body-text-color-subdued: var(--neo-text-subdued);
+	--background-fill-primary: var(--neo-bg-panel);
+	--background-fill-secondary: var(--neo-bg-app);
+	--block-background-fill: var(--neo-bg-panel);
+	--panel-background-fill: var(--neo-bg-panel);
+	--block-border-color: var(--neo-border);
+	--border-color-primary: var(--neo-border);
+	--input-background-fill: var(--neo-bg-inset);
+	--input-background-fill-focus: var(--neo-bg-inset);
+	--input-border-color: var(--neo-border);
+	--input-border-color-focus: var(--neo-accent);
+	--button-secondary-background-fill: var(--neo-bg-raised);
+	--button-secondary-background-fill-hover: var(--neo-bg-raised);
+	--button-secondary-border-color: var(--neo-border);
+	--button-secondary-border-color-hover: var(--neo-accent-2);
+	--button-secondary-text-color: var(--neo-text);
+	--button-primary-background-fill: var(--neo-accent);
+	--button-primary-background-fill-hover: var(--neo-accent);
+	--button-primary-border-color: var(--neo-accent);
+	--button-primary-text-color: var(--neo-on-accent);
+	--checkbox-background-color: var(--neo-bg-inset);
+	--checkbox-background-color-selected: var(--neo-accent-2);
+	--checkbox-border-color: var(--neo-border);
+	--checkbox-border-color-selected: var(--neo-accent-2);
+	--slider-color: var(--neo-accent-2);
+	--radius-md: var(--neo-radius-control);
+	--radius-lg: var(--neo-radius-panel);
+
+	background: var(--neo-bg-app);
+	color: var(--neo-text);
+}
+
+/* Holder of the generated tab-icon <style>; contributes no layout */
+#tab_deforum_interface .neo-style-holder { display: none !important; }
+
+/* Navigation tabs: shared look for main and nested tab bars */
+#tab_deforum_interface .tab-nav {
+	gap: var(--neo-space-1);
+	border-bottom: 1px solid var(--neo-border);
+}
+#tab_deforum_interface .tab-nav > button {
+	height: var(--neo-control-h);
+	padding: 0 var(--neo-space-3);
+	border-radius: var(--neo-radius-control) var(--neo-radius-control) 0 0;
+	border: 0;
+	border-bottom: 2px solid transparent;
+	background: transparent;
+	color: var(--neo-text-subdued);
+	line-height: 1;
+	white-space: nowrap;
+	box-sizing: border-box;
+}
+#tab_deforum_interface .tab-nav > button:hover:not(:disabled) {
+	background: var(--neo-bg-raised);
+	color: var(--neo-text);
+}
+#tab_deforum_interface .tab-nav > button.selected {
+	background: var(--neo-bg-raised);
+	color: var(--neo-accent);
+	border-bottom-color: var(--neo-accent);
+}
+
+/* Main navigation (#deforum_main_tabs): one fixed-height row, horizontal scroll when space runs out */
+#tab_deforum_interface #deforum_main_tabs > .tab-nav {
+	flex-wrap: nowrap;
+	overflow-x: auto;
+	overflow-y: hidden;
+	height: calc(var(--neo-control-h) + var(--neo-space-2));
+	min-height: calc(var(--neo-control-h) + var(--neo-space-2));
+	box-sizing: border-box;
+	padding-bottom: var(--neo-space-1);
+	scrollbar-width: thin;
+	scrollbar-color: var(--neo-border) transparent;
+}
+#tab_deforum_interface #deforum_main_tabs > .tab-nav > button {
+	flex: 0 0 auto;
+}
+
+/* Panels and inputs */
+#tab_deforum_interface .block,
+#tab_deforum_interface .panel {
+	border-color: var(--neo-border);
+}
+#tab_deforum_interface textarea,
+#tab_deforum_interface input[type="text"],
+#tab_deforum_interface input[type="number"] {
+	border-radius: var(--neo-radius-control);
+}
+
+/* Generate / Interrupt stay in a fixed, topmost strip; Gradio's progress/status overlays are absolutely positioned
+   inside their own components (outputs), so the outputs are made a clipping, lower stacking context. */
+#tab_deforum_interface #deforum_generate_box {
+	position: relative;
+	z-index: 3;
+	flex-wrap: nowrap !important;
+	align-items: stretch;
+	min-height: var(--neo-control-h);
+	gap: var(--neo-space-2);
+	margin-bottom: var(--neo-space-2);
+}
+#tab_deforum_interface #deforum_generate_box > button {
+	min-height: var(--neo-control-h);
+	border-radius: var(--neo-radius-control);
+}
+#tab_deforum_interface #deforum_results {
+	position: relative;
+	z-index: 0;
+	isolation: isolate;
+	overflow: hidden;
+	min-height: calc(var(--neo-control-h) * 3);
+}
+#tab_deforum_interface #deforum_results .wrap,
+#tab_deforum_interface #deforum_results .progressDiv {
+	max-height: 100%;
 }
 
 /* Global identity row: name + version left, "Show more info" right, both vertically centered */
