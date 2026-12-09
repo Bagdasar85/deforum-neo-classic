@@ -66,3 +66,6 @@ logs/
 test_*.py
 .vendored/
 debug_nearclip.py
+
+# Local historical experiment material (archived in the private Internal repo)
+tools/benchmark/
