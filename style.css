@@ -92,7 +92,7 @@ Contact the authors: https://deforum.github.io/
 	--neo-bg-app: #09090E;
 	--neo-bg-panel: #11111F;
 	--neo-bg-raised: #17171F;
-	--neo-bg-inset: #07070B;
+	--neo-bg-inset: #0D0D18;
 	--neo-accent: #2EE6FF;
 	--neo-accent-2: #A58AF8;
 	--neo-on-accent: #09090E;
@@ -164,17 +164,14 @@ Contact the authors: https://deforum.github.io/
 	border-bottom-color: var(--neo-accent);
 }
 
-/* Main navigation (#deforum_main_tabs): one fixed-height row, horizontal scroll when space runs out */
+/* Main navigation (#deforum_main_tabs): tabs wrap onto further rows instead of scrolling; each row is one tab height */
 #tab_deforum_interface #deforum_main_tabs > .tab-nav {
-	flex-wrap: nowrap;
-	overflow-x: auto;
-	overflow-y: hidden;
-	height: calc(var(--neo-control-h) + var(--neo-space-2));
-	min-height: calc(var(--neo-control-h) + var(--neo-space-2));
+	flex-wrap: wrap;
+	overflow: visible;
+	height: auto;
+	min-height: var(--neo-control-h);
+	row-gap: var(--neo-space-1);
 	box-sizing: border-box;
-	padding-bottom: var(--neo-space-1);
-	scrollbar-width: thin;
-	scrollbar-color: var(--neo-border) transparent;
 }
 #tab_deforum_interface #deforum_main_tabs > .tab-nav > button {
 	flex: 0 0 auto;
@@ -191,8 +188,9 @@ Contact the authors: https://deforum.github.io/
 	border-radius: var(--neo-radius-control);
 }
 
-/* Generate / Interrupt stay in a fixed, topmost strip; Gradio's progress/status overlays are absolutely positioned
-   inside their own components (outputs), so the outputs are made a clipping, lower stacking context. */
+/* Generate / Interrupt stay in a fixed, topmost strip. Forge's requestProgress() inserts an absolutely positioned
+   .progressDiv (top:-14px, 20px high) into #deforum_results_panel, i.e. ABOVE the panel. The results column therefore
+   reserves headroom for it (no clipping, no overflow:hidden) and the panel is its containing block. */
 #tab_deforum_interface #deforum_generate_box {
 	position: relative;
 	z-index: 3;
@@ -209,13 +207,41 @@ Contact the authors: https://deforum.github.io/
 #tab_deforum_interface #deforum_results {
 	position: relative;
 	z-index: 0;
-	isolation: isolate;
-	overflow: hidden;
+	overflow: visible;
+	padding-top: 30px;
 	min-height: calc(var(--neo-control-h) * 3);
 }
-#tab_deforum_interface #deforum_results .wrap,
-#tab_deforum_interface #deforum_results .progressDiv {
-	max-height: 100%;
+#tab_deforum_interface #deforum_results_panel {
+	position: relative;
+	overflow: visible;
+}
+#tab_deforum_interface #deforum_results_panel > .progressDiv {
+	top: -26px;
+	z-index: 1;
+}
+
+/* Stable 16:9 gallery viewport: the block keeps its ratio whatever the media size; Gradio's preview/grid layers are
+   absolutely positioned inside it and images are contained, never cropped. */
+#tab_deforum_interface #deforum_gallery {
+	position: relative;
+	height: auto !important;
+	min-height: 0 !important;
+	max-height: none !important;
+	aspect-ratio: 16 / 9;
+	overflow: hidden;
+}
+#tab_deforum_interface #deforum_gallery img {
+	object-fit: contain !important;
+}
+
+/* Reserved Generation Report area: the existing legacy info block keeps a fixed geometry (scrolls inside it) so the
+   layout does not jump whether or not content is present. PATCH 1.008 will fill it with the compact report. */
+#tab_deforum_interface #html_log_deforum {
+	height: 168px;
+	min-height: 168px;
+	max-height: 168px;
+	overflow-y: auto;
+	box-sizing: border-box;
 }
 
 /* Global identity row: name + version left, "Show more info" right, both vertically centered */
@@ -327,15 +353,68 @@ Contact the authors: https://deforum.github.io/
 	overflow-wrap: anywhere;
 }
 
-/* Video preview area (below the output gallery) */
+/* Video preview area (below the output gallery): fixed 16:9 viewport, video contained (letterboxed), never cropped */
 #tab_deforum_interface .neo-video-controls { justify-content: flex-start; }
 #tab_deforum_interface .neo-video-area {
 	border-radius: var(--neo-radius-panel);
 	overflow: hidden;
 	margin-bottom: var(--neo-space-2);
+	aspect-ratio: 16 / 9;
+	background: #000;
 }
-#tab_deforum_interface .neo-video-area video { display: block; width: 100%; max-width: 100%; height: auto; }
+#tab_deforum_interface .neo-video-area > *,
+#tab_deforum_interface .neo-video-area .prose { width: 100%; height: 100%; margin: 0; padding: 0; }
+#tab_deforum_interface .neo-video-area video { display: block; width: 100%; max-width: 100%; height: 100%; object-fit: contain; }
 #tab_deforum_interface .neo-video-empty { margin: var(--neo-space-3); color: var(--body-text-color-subdued); }
+
+/* Unified control geometry (all main tabs): 40 px buttons, single-line text/number inputs and selects.
+   Icon-only utility buttons (.tool, gallery and file widgets) are excluded; sliders keep their native number box. */
+#tab_deforum_interface :is(button.primary, button.secondary, button.stop):not(.tool, .tool-button, .gradio-gallery *) {
+	height: var(--neo-control-h);
+	min-height: var(--neo-control-h);
+	box-sizing: border-box;
+	border-radius: var(--neo-radius-control);
+	line-height: 1.2;
+	padding-top: 0;
+	padding-bottom: 0;
+}
+#tab_deforum_interface input[type="text"],
+#tab_deforum_interface .block:not(:has(input[type="range"])) input[type="number"] {
+	height: var(--neo-control-h);
+	min-height: var(--neo-control-h);
+	box-sizing: border-box;
+}
+#tab_deforum_interface input[role="listbox"] {
+	height: var(--neo-control-h);
+	min-height: var(--neo-control-h);
+	box-sizing: border-box;
+}
+#tab_deforum_interface .wrap-inner:has(> .secondary-wrap) {
+	min-height: var(--neo-control-h);
+	box-sizing: border-box;
+	align-items: center;
+}
+
+/* Textareas: multiline stays multiline (text from the top, vertical resize only), never below one control height */
+#tab_deforum_interface textarea {
+	min-height: var(--neo-control-h);
+	resize: vertical;
+	vertical-align: top;
+	box-sizing: border-box;
+}
+
+/* Checkbox / radio rows: indicator and label share one centered baseline; native indicator size is untouched */
+#tab_deforum_interface label:has(> input[type="checkbox"]),
+#tab_deforum_interface label:has(> input[type="radio"]) {
+	display: flex;
+	align-items: center;
+	gap: var(--neo-space-2);
+}
+#tab_deforum_interface label > input[type="checkbox"],
+#tab_deforum_interface label > input[type="radio"] {
+	flex: 0 0 auto;
+	margin: 0;
+}
 
 @media (max-width: 720px) {
 	#tab_deforum_interface .neo-row > .neo-cell { flex-basis: 100% !important; }
