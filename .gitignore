@@ -68,4 +68,5 @@ test_*.py
 debug_nearclip.py
 
 # Local historical experiment material (archived in the private Internal repo)
-tools/benchmark/
+tools/benchmark/*
+!tools/benchmark/generation/
