@@ -49,7 +49,7 @@ logging.basicConfig(
 )
 
 def make_ids(job_count: int):
-    batch_id = f"batch({random.randint(0, 1e9)})"
+    batch_id = f"batch({random.randint(0, 10**9)})"
     job_ids = [f"{batch_id}-{i}" for i in range(job_count)]
     return [batch_id, job_ids]
 
@@ -104,7 +104,7 @@ def run_deforum_batch(batch_id: str, job_ids: [str], deforum_settings_files: Lis
         traceback.print_exc()
         for job_id in job_ids:
             # Mark all jobs in this batch as failed
-            JobStatusTracker().fail_job(job_id, 'TERMINAL', {e})
+            JobStatusTracker().fail_job(job_id, 'TERMINAL', f"{type(e).__name__}: {e}")
 
 
 # API to allow a batch of jobs to be submitted to the deforum pipeline.
