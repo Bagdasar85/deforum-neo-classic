@@ -43,6 +43,8 @@ python run.py --url http://127.0.0.1:7869 --settings baseline_3d.json --warmup 1
   leftovers, an MP4 with a valid header, and `timings.total/render_loop/model_call` present.
 - A failed POST is never retried (the job may already exist). Exit code 0 = all verified, 1 = failure, 2 = API not ready.
 - Output: table on stdout plus `results_<time>.json` / `.csv` in `<results_dir>`; mean/median/min/max exclude warm-up runs.
+- `--cond-cache on|off|keep` (default `keep`) sets the Forge option `deforum_conditioning_cache_enabled` for the jobs (A/B switch of the
+  job-scoped text-encoder cache, see `scripts/deforum_helpers/conditioning_cache.py`; default OFF; hidden option, not a generation JSON field).
 - Metrics: `total` (primary), `render_loop`, `model_call`, `render_loop - model_call`. Overlapping intervals are not summed.
 
 ## baseline_3d.json

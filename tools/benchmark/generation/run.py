@@ -28,6 +28,7 @@ from datetime import datetime
 
 METRICS = ("total", "render_loop", "model_call", "render_minus_model")
 ASYNC_OPTION = "deforum_async_png_writer_enabled"
+COND_CACHE_OPTION = "deforum_conditioning_cache_enabled"
 
 
 class BenchmarkError(Exception):
@@ -245,6 +246,8 @@ def main(argv=None):
     ap.add_argument("--output", required=True, help="results directory (frames, MP4s, results.json/csv)")
     ap.add_argument("--timeout", type=int, default=1800, help="per-job timeout, seconds")
     ap.add_argument("--expected-frames", type=int, help="expected PNG count (default: max_frames minus cadence when cadence > 1)")
+    ap.add_argument("--cond-cache", choices=("on", "off", "keep"), default="keep",
+                    help="set the Forge option deforum_conditioning_cache_enabled for the jobs (default keep)")
     ap.add_argument("--async-png", choices=("on", "off", "keep"), default="on",
                     help="set the Forge option deforum_async_png_writer_enabled for the jobs (default on); "
                          "the report must then confirm it. keep = leave the option alone and do not check")
@@ -269,6 +272,8 @@ def main(argv=None):
     log(f"Forge model options: {forge_options}")
 
     overrides, expect_async = {}, None
+    if args.cond_cache != "keep":
+        overrides[COND_CACHE_OPTION] = args.cond_cache == "on"
     if args.async_png != "keep":
         expect_async = args.async_png == "on"
         overrides[ASYNC_OPTION] = expect_async

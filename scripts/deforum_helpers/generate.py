@@ -73,6 +73,13 @@ def pairwise_repl(iterable):
     next(b, None)
     return zip(a, b)
 
+def _attach_conditioning_cache(root):
+    """Job-scoped text-encoder cache (see conditioning_cache.py); no-op unless run_deforum enabled it for this job."""
+    cache = getattr(root, 'conditioning_cache', None)
+    if cache is not None:
+        cache.ensure_attached()
+
+
 def generate(args, keys, anim_args, loop_args, controlnet_args, freeu_args, kohya_hrfix_args, root, parseq_adapter,  frame=0, sampler_name=None, scheduler_name=None):
     if state.interrupted:
         return None
@@ -267,6 +274,7 @@ def generate_inner(args, keys, anim_args, loop_args, controlnet_args, freeu_args
             with A1111OptionsOverrider({"control_net_detectedmap_dir" : os.path.join(args.outdir, "controlnet_detected_map")}):
                 p_txt.scheduler = "Simple"  # FIXME provide
                 with measure_job_time(root, 'model_call'):  # Diffusion / Model Call timing (real calls only, accumulated)
+                    _attach_conditioning_cache(root)
                     processed = processing.process_images(p_txt)
 
             try:
@@ -325,6 +333,7 @@ def generate_inner(args, keys, anim_args, loop_args, controlnet_args, freeu_args
 
             with A1111OptionsOverrider({"control_net_detectedmap_dir" : os.path.join(args.outdir, "controlnet_detected_map")}):
                 with measure_job_time(root, 'model_call'):
+                    _attach_conditioning_cache(root)
                     processed = processing.process_images(p)
 
 

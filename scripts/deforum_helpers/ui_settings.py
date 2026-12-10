@@ -24,6 +24,7 @@ from modules import ui_components
 from modules.shared import opts, cmd_opts, OptionInfo, options_section
 
 from .async_png_options import ASYNC_PNG_OPTION_KEY, ASYNC_PNG_DEFAULT
+from .conditioning_cache import OPTION_KEY as COND_CACHE_OPTION_KEY, OPTION_DEFAULT as COND_CACHE_DEFAULT
 from .subtitle_handler import get_user_values
 from .video_audio_utilities import find_ffmpeg_binary
 
@@ -93,6 +94,9 @@ def on_ui_settings():
     # do_not_save=True this does not make opts.set() refuse the change.
     opts.add_option(ASYNC_PNG_OPTION_KEY,
                     OptionInfo(ASYNC_PNG_DEFAULT, "Asynchronous PNG Writing", gr.Checkbox, section=(None, "Deforum")))
+    # Experimental job-scoped text-encoder cache (Z-Image / SDXL, legacy render core). Hidden: no UI control, not in generation JSON.
+    opts.add_option(COND_CACHE_OPTION_KEY,
+                    OptionInfo(COND_CACHE_DEFAULT, "Deforum conditioning cache (experimental)", gr.Checkbox, section=(None, "Deforum")))
 
     add_subsection("Deforum Preview Settings")
     add_dd("deforum_preview",

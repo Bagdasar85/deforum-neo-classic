@@ -26,6 +26,7 @@ from .args import get_component_names, process_args
 from .deforum_tqdm import DeforumTQDM
 from .async_png_writer import AsyncPngWriter, should_use_async_png_writer
 from .async_png_options import get_async_png_option, async_png_disabled_reasons
+from .conditioning_cache import JobConditioningCache, get_conditioning_cache_option
 from .generation_report import JobTiming, build_report, failure_report, count_produced_frames, save_report_json, STATUS_COMPLETED, STATUS_INTERRUPTED
 from .save_images import dump_frames_cache, reset_frames_cache
 from .frame_interpolation import process_video_interpolation
@@ -165,6 +166,7 @@ def run_deforum(*args):
             shared.total_tqdm = DeforumTQDM(args, anim_args, parseq_args, video_args)
 
         png_writer = None
+        cond_cache = None
         job_failure = None
         try:  # dispatch to appropriate renderer
             JobStatusTracker().update_phase(job_id, DeforumJobPhase.GENERATING)
@@ -180,6 +182,10 @@ def run_deforum(*args):
                                                video_args.store_frames_in_ram):
                     png_writer = AsyncPngWriter()
                     root.async_png_writer = png_writer
+                if (get_conditioning_cache_option(shared.opts) and not experimental_core and not anim_args.use_mask_video
+                        and not loop_args.use_looper and not any(getattr(controlnet_args, f'cn_{i}_enabled', False) for i in range(1, 6))):
+                    cond_cache = JobConditioningCache()
+                    root.conditioning_cache = cond_cache
                 if anim_args.use_mask_video: 
                     render_animation_with_video_mask(args, anim_args, video_args, parseq_args, loop_args, controlnet_args, freeu_args, kohya_hrfix_args, root)  # allow mask video without an input video
                 else:    
@@ -236,6 +242,10 @@ def run_deforum(*args):
             print("User friendly error message:")
             print(f"Error: {e}. Please, check your schedules/ init values.")
         finally:
+            if cond_cache is not None:
+                root.conditioning_cache = None
+                cond_cache.close()
+                print("Deforum Conditioning Cache: " + cond_cache.summary())
             if png_writer is not None:
                 root.async_png_writer = None
                 try:  # never mask the original exception; drains accepted writes and joins the workers
