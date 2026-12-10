@@ -173,7 +173,9 @@ def test_model_change_detaches_old_and_new_job_has_empty_cache(env):
     cache2 = attach(env, m2); m2.get_learned_conditioning(["a"]); assert m2.calls == 2   # second job: nothing carried over
 
 
-def test_option_default_off(env):
+def test_option_default_on_and_explicit_off(env):
+    assert env.cc.get_conditioning_cache_option(env.opts) is True
+    env.opts.data[env.cc.OPTION_KEY] = False
     assert env.cc.get_conditioning_cache_option(env.opts) is False
     env.opts.data[env.cc.OPTION_KEY] = True
     assert env.cc.get_conditioning_cache_option(env.opts) is True

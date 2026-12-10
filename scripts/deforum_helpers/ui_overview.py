@@ -26,6 +26,7 @@ import gradio as gr
 
 from .general_utils import get_app_version, get_deforum_version
 from .async_png_options import ASYNC_PNG_OPTION_KEY, get_async_png_option
+from .conditioning_cache import OPTION_KEY as COND_CACHE_OPTION_KEY, get_conditioning_cache_option
 
 # Canonical component name -> mirrored in Overview. Order is the order of the Overview output lists.
 OVERVIEW_FIELDS = ('W', 'H', 'animation_mode', 'max_frames', 'fps', 'diffusion_cadence',
@@ -139,6 +140,10 @@ def build_overview_tab(d, da, dv):
             # Forge UiLoadsave runs after on_ui_tabs and must not restore a second, stale value from ui-config.json.
             ov['async_png'].do_not_save_to_config = True
             gr.HTML("<small>" + ASYNC_PNG_NOTE + "</small>", elem_classes=['neo-note'])
+            ov['conditioning_cache'] = gr.Checkbox(label="Conditioning Cache", value=_get_conditioning_cache_option(),
+                                                    interactive=True, elem_id='deforum_overview_conditioning_cache',
+                                                    info="Experimental. Reuses text conditioning within a job for supported Z-Image and SDXL Legacy 2D/3D generations. Unsupported configurations use the original path. Takes effect on the next job. Default: on.")
+            ov['conditioning_cache'].do_not_save_to_config = True
     return ov
 
 
@@ -167,6 +172,27 @@ def set_async_png_option(value):
         print(f"Deforum Overview: could not change '{ASYNC_PNG_OPTION_KEY}': {e}")
         gr.Warning(f"Could not change Asynchronous PNG Writing: {e}")
     return _get_async_png_option()
+
+
+def _get_conditioning_cache_option():
+    from modules.shared import opts
+    return get_conditioning_cache_option(opts)
+
+
+def set_conditioning_cache_option(value):
+    """Persist the single Forge preference and return its effective value."""
+    from modules import shared
+    value = bool(value)
+    try:
+        changed = shared.opts.set(COND_CACHE_OPTION_KEY, value)
+        if changed:
+            shared.opts.save(shared.config_filename)
+        elif get_conditioning_cache_option(shared.opts) != value:
+            raise RuntimeError("opts.set() refused the change")
+    except Exception as e:
+        print(f"Deforum Overview: could not change '{COND_CACHE_OPTION_KEY}': {e}")
+        gr.Warning(f"Could not change Conditioning Cache: {e}")
+    return _get_conditioning_cache_option()
 
 
 # ---- Fan-out helpers -------------------------------------------------------------------------------------------------
@@ -214,6 +240,8 @@ def wire_overview_sync(ov, canonical):
     ov['seed_random_btn'].click(fn=lambda: (-1, -1), inputs=[], outputs=[ov['seed'], canonical['seed']], show_progress='hidden')
 
     ov['async_png'].input(fn=set_async_png_option, inputs=ov['async_png'], outputs=ov['async_png'], show_progress='hidden')
+    ov['conditioning_cache'].input(fn=set_conditioning_cache_option, inputs=ov['conditioning_cache'],
+                                   outputs=ov['conditioning_cache'], show_progress='hidden')
 
 
 def sync_initial_values(ov, canonical):
@@ -221,3 +249,4 @@ def sync_initial_values(ov, canonical):
     for name in OVERVIEW_FIELDS:
         ov[name].value = fps_to_number(canonical[name].value) if name == 'fps' else canonical[name].value
     ov['async_png'].value = _get_async_png_option()
+    ov['conditioning_cache'].value = _get_conditioning_cache_option()

@@ -94,7 +94,7 @@ def on_ui_settings():
     # do_not_save=True this does not make opts.set() refuse the change.
     opts.add_option(ASYNC_PNG_OPTION_KEY,
                     OptionInfo(ASYNC_PNG_DEFAULT, "Asynchronous PNG Writing", gr.Checkbox, section=(None, "Deforum")))
-    # Experimental job-scoped text-encoder cache (Z-Image / SDXL, legacy render core). Hidden: no UI control, not in generation JSON.
+    # Experimental job-scoped text-encoder cache (Z-Image / SDXL, legacy render core). Controlled in Overview; no duplicate Forge Settings control, not in generation JSON.
     opts.add_option(COND_CACHE_OPTION_KEY,
                     OptionInfo(COND_CACHE_DEFAULT, "Deforum conditioning cache (experimental)", gr.Checkbox, section=(None, "Deforum")))
 

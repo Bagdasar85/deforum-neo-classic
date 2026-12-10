@@ -10,14 +10,14 @@ Scope and ownership:
   * one ``JobConditioningCache`` per Deforum job (created and closed in ``run_deforum``), never shared;
   * attached as an *instance attribute* of the current engine object (no class or module patching); ``close()`` removes
     it, so the original bound method is active again. Nothing is persisted, nothing survives the job.
-Disabled by default (Forge option ``deforum_conditioning_cache_enabled``, hidden, not part of the generation JSON).
+Enabled by default (Forge option ``deforum_conditioning_cache_enabled``, controlled in Overview, not part of the generation JSON).
 """
 from collections import OrderedDict
 
 import torch
 
 OPTION_KEY = "deforum_conditioning_cache_enabled"
-OPTION_DEFAULT = False
+OPTION_DEFAULT = True
 
 MAX_ENTRIES = 16               # one entry = one list of prompt texts for one engine call (a few MB at most)
 MAX_BYTES = 256 * 1024 * 1024  # hard ceiling for stored tensors; oldest entries are evicted first (LRU)
