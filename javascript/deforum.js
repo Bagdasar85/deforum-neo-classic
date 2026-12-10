@@ -60,5 +60,31 @@ onUiUpdate(function () {
         }
         copy.textContent = ok ? 'Copied' : 'Copy failed';
     });
-    if (!dialog.open) dialog.showModal();
+    if (!dialog.open) {
+        dialog.showModal();
+        document.documentElement.classList.add('neo-error-modal-open');
+        const locked = [];
+        // Forge may scroll an ancestor rather than the document itself.
+        for (let node = dialog.parentElement; node; node = node.parentElement || node.getRootNode().host) {
+            if (node === document.body || node === document.documentElement) continue;
+            if (/auto|scroll/.test(getComputedStyle(node).overflowY)) {
+                locked.push([node, node.style.getPropertyValue('overflow-y'), node.style.getPropertyPriority('overflow-y')]);
+                node.style.setProperty('overflow-y', 'hidden', 'important');
+            }
+        }
+        const unlock = () => {
+            observer.disconnect();
+            locked.forEach(([node, value, priority]) => {
+                if (value) node.style.setProperty('overflow-y', value, priority);
+                else node.style.removeProperty('overflow-y');
+            });
+            if (!root.querySelector('#deforum_error_dialog dialog[open]'))
+                document.documentElement.classList.remove('neo-error-modal-open');
+        };
+        const observer = new MutationObserver(() => {
+            if (!dialog.isConnected || !dialog.open) unlock();
+        });
+        observer.observe(root, {childList: true, subtree: true, attributes: true, attributeFilter: ['open']});
+        dialog.addEventListener('close', unlock, {once: true});
+    }
 });

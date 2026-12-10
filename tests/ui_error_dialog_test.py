@@ -40,7 +40,7 @@ def test_missing_file_and_escaping(tmp_path):
     problem = mod.settings_path_error(str(tmp_path / "<missing>.txt"), "Load")
     page = mod.error_dialog_html(*problem)
     assert "Settings file not found" in page
-    assert "&lt;missing&gt;" in page
+    assert "&lt;missing&gt;" not in page
     assert "<missing>" not in page
 
 
@@ -50,3 +50,12 @@ def test_dialog_details_are_bounded_and_reopenable():
     assert "<script>" not in first and "&lt;script&gt;" in first
     assert len(first) < 5000 and first != second
     assert "data-neo-error-close" in first and "data-neo-error-copy" in first
+
+
+def test_arbitrary_clipboard_text_is_not_echoed():
+    value = "private clipboard contents not a path"
+    assert value not in mod.error_dialog_html(*mod.settings_path_error(value, "Paste & Load"))
+
+
+def test_empty_details_are_hidden():
+    assert "<details>" not in mod.error_dialog_html("Error", "Problem", "")

@@ -26,6 +26,7 @@ from .ui_overview import (OVERVIEW_FIELDS, get_startup_banner, mirror_components
 from scripts.deforum_extend_paths import deforum_sys_extend
 import gradio as gr
 import os
+import traceback
 from .ui_error_dialog import settings_path_error, error_dialog_html
 
 def on_ui_tabs():
@@ -195,6 +196,7 @@ def on_ui_tabs():
                 return list(loader(*args, strict=True)), ""
             except Exception as exc:
                 print(f"{operation}: {type(exc).__name__}: {exc}")
+                traceback.print_exc()
                 return None, error_dialog_html("Settings could not be loaded",
                                                "The selected file could not be read or interpreted. Settings were not loaded.",
                                                f"{type(exc).__name__}: {exc}")

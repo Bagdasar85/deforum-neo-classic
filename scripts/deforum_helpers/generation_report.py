@@ -134,7 +134,11 @@ _PATH_RE = re.compile(r"(?<![\w.])(?:[A-Za-z]:[\\/]|\\\\|/)[^\s'\"]+")
 def short_note(message, limit=MAX_NOTE_CHARS):
     """One short single-line reason for a failure: no traceback, no paths, bounded length."""
     text = " ".join(str(message).split())
-    text = _PATH_RE.sub("<path>", text)
+    if text.startswith("Error: ScheduleError: Invalid schedule:"):
+        # Preserve parameter, frame and a bounded expression in the existing note field.
+        limit = max(limit, 640)
+    else:
+        text = _PATH_RE.sub("<path>", text)
     return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
 
 

@@ -125,13 +125,54 @@ class LooperAnimKeys():
         self.tweening_frames_schedule_series = self.fi.parse_inbetweens(loop_args.tweening_frames_schedule, 'tweening_frames_schedule')
         self.color_correction_factor_series = self.fi.parse_inbetweens(loop_args.color_correction_factor, 'color_correction_factor')
 
+class ScheduleError(ValueError):
+    """Diagnostic context only; the original failure is retained as __cause__."""
+    def __init__(self, parameter, stage, cause, keyframe=None, evaluation_frame=None, expression=None):
+        self.parameter = parameter
+        self.stage = stage
+        self.keyframe = keyframe
+        self.evaluation_frame = evaluation_frame
+        self.expression = expression
+        label = parameter
+        try:
+            from .args import DeforumAnimArgs, LoopArgs, FreeUArgs, KohyaHRFixArgs
+            for factory in (DeforumAnimArgs, LoopArgs, FreeUArgs, KohyaHRFixArgs):
+                entry = factory().get(parameter)
+                if isinstance(entry, dict) and entry.get('label'):
+                    label = entry['label']
+                    break
+        except Exception:
+            pass  # Diagnostic lookup must never mask the original failure.
+        name = f"{label} ({parameter})" if label != parameter else parameter
+        parts = [f"Invalid schedule: {name}", stage]
+        if keyframe is not None:
+            parts.append(f"keyframe {keyframe}")
+        if evaluation_frame is not None:
+            parts.append(f"evaluation frame {evaluation_frame}")
+        if expression is not None:
+            parts.append(f"expression {str(expression)[:160]}")
+        parts.append(f"{type(cause).__name__}: {cause}")
+        super().__init__(" | ".join(parts))
+
+
 class FrameInterpolater():
     def __init__(self, max_frames=0, seed=-1) -> None:
         self.max_frames = max_frames
         self.seed = seed
 
     def parse_inbetweens(self, value, filename = 'unknown', is_single_string = False):
-        return self.get_inbetweens(self.parse_key_frames(value, filename = filename), filename = filename, is_single_string = is_single_string)
+        try:
+            frames = self.parse_key_frames(value, filename=filename)
+        except ScheduleError:
+            raise
+        except Exception as e:
+            raise ScheduleError(filename, "parse", e) from e
+        try:
+            return self.get_inbetweens(frames, filename=filename, is_single_string=is_single_string)
+        except ScheduleError:
+            raise
+        except Exception as e:
+            raise ScheduleError(filename, "interpolation", e) from e
 
     def sanitize_value(self, value):
         return value.replace("'","").replace('"',"").replace('(',"").replace(')',"")
@@ -141,8 +182,10 @@ class FrameInterpolater():
         # get our ui variables set for numexpr.evaluate
         max_f = self.max_frames -1
         s = self.seed
+        active_keyframe = None
         for i in range(0, self.max_frames):
             if i in key_frames:
+                active_keyframe = i
                 value = key_frames[i]
                 sanitized_value = self.sanitize_value(value)
                 value_is_number = check_is_number(sanitized_value)
@@ -153,9 +196,9 @@ class FrameInterpolater():
                 # workaround for values formatted like 0:("I am test") //used for sampler schedules
                 try:
                     key_frame_series[i] = numexpr.evaluate(value) if not is_single_string else sanitized_value
-                except SyntaxError as e:
-                    e.filename = f"{filename}@frame#{i}"
-                    raise e
+                except Exception as e:
+                    raise ScheduleError(filename, "evaluation", e, keyframe=active_keyframe,
+                                        evaluation_frame=i, expression=value) from e
             elif is_single_string:# take previous string value and replicate it
                 key_frame_series[i] = key_frame_series[i-1]
         key_frame_series = key_frame_series.astype(float) if not is_single_string else key_frame_series # as string
@@ -182,12 +225,13 @@ class FrameInterpolater():
             frameParam = match_object.split(":")
             max_f = self.max_frames -1
             s = self.seed
+            frame = None
             try:
                 frame = int(self.sanitize_value(frameParam[0])) if check_is_number(self.sanitize_value(frameParam[0].strip())) else int(numexpr.evaluate(frameParam[0].strip().replace("'","",1).replace('"',"",1)[::-1].replace("'","",1).replace('"',"",1)[::-1]))
                 frames[frame] = frameParam[1].strip()
-            except SyntaxError as e:
-                e.filename = filename
-                raise e
+            except Exception as e:
+                raise ScheduleError(filename, "parse", e, keyframe=frame,
+                                    expression=match_object) from e
         if frames == {} and len(string) != 0:
             raise RuntimeError('Key Frame string not correctly formatted')
         return frames
