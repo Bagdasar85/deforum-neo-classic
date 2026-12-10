@@ -27,7 +27,7 @@ from .deforum_tqdm import DeforumTQDM
 from .async_png_writer import AsyncPngWriter, should_use_async_png_writer
 from .async_png_options import get_async_png_option, async_png_disabled_reasons
 from .conditioning_cache import JobConditioningCache, get_conditioning_cache_option
-from .generation_report import JobTiming, build_report, failure_report, count_produced_frames, save_report_json, STATUS_COMPLETED, STATUS_INTERRUPTED
+from .generation_report import conditioning_cache_snapshot, JobTiming, build_report, failure_report, count_produced_frames, save_report_json, STATUS_COMPLETED, STATUS_INTERRUPTED
 from .save_images import dump_frames_cache, reset_frames_cache
 from .frame_interpolation import process_video_interpolation
 from .general_utils import get_deforum_version, get_commit_date
@@ -48,7 +48,7 @@ last_vid_data = None
 PNG_WRITER_DRAIN_TIMEOUT = 600  # seconds; a drain that times out fails the job instead of reporting success
 
 
-def _failed_report_html(timing, note, writer=None, frames=None, async_writer=None, args=None, root=None):
+def _failed_report_html(timing, note, writer=None, frames=None, async_writer=None, args=None, root=None, conditioning_cache=None):
     """Report HTML for a failed job (shown in the same fixed report slot; the traceback stays in the console).
 
     Closes the still-open intervals at the failure point and includes whatever was measured so far.
@@ -62,7 +62,7 @@ def _failed_report_html(timing, note, writer=None, frames=None, async_writer=Non
             writer_stats = writer.stats()
         except Exception:
             writer_stats = None
-    report = failure_report(note, timing, writer_stats, frames=frames, async_writer=async_writer)
+    report = failure_report(note, timing, writer_stats, frames=frames, async_writer=async_writer, conditioning_cache=conditioning_cache)
     save_report_json(report, getattr(args, "outdir", None), getattr(root, "timestring", None))
     return report.to_html()
 
@@ -167,11 +167,13 @@ def run_deforum(*args):
 
         png_writer = None
         cond_cache = None
+        cond_enabled = None
         job_failure = None
         try:  # dispatch to appropriate renderer
             JobStatusTracker().update_phase(job_id, DeforumJobPhase.GENERATING)
             JobStatusTracker().update_output_info(job_id, outdir=args.outdir, timestring=root.timestring)
             timing.start('render_loop')  # Render Loop: renderer dispatch (incl. PNG writer setup) until the renderer returns
+            cond_enabled = get_conditioning_cache_option(shared.opts)
             png_enabled = get_async_png_option(shared.opts)
             experimental_core = is_use_experimental_render_core(anim_args)
             png_reasons = async_png_disabled_reasons(png_enabled, anim_args.animation_mode,
@@ -182,7 +184,7 @@ def run_deforum(*args):
                                                video_args.store_frames_in_ram):
                     png_writer = AsyncPngWriter()
                     root.async_png_writer = png_writer
-                if (get_conditioning_cache_option(shared.opts) and not experimental_core and not anim_args.use_mask_video
+                if (cond_enabled and not experimental_core and not anim_args.use_mask_video
                         and not loop_args.use_looper and not any(getattr(controlnet_args, f'cn_{i}_enabled', False) for i in range(1, 6))):
                     cond_cache = JobConditioningCache()
                     root.conditioning_cache = cond_cache
@@ -261,12 +263,14 @@ def run_deforum(*args):
             shared.opts.data["eta_ddim"] = root.initial_ddim_eta
             shared.opts.data["eta_ancestral"] = root.initial_ancestral_eta
 
+        cond_report = conditioning_cache_snapshot(cond_enabled, cond_cache)
         async_writer_used = png_writer is not None  # actual per-job state: an AsyncPngWriter instance was created
         if job_failure is not None:
             # Returned after the finally block so the PNG writer has been drained/shut down and its stats are complete.
             _close_pipeline(p)  # attempted on failure too; never masks job_failure
             return None, None, None, _failed_report_html(timing, f"{type(job_failure).__name__}: {job_failure}", png_writer,
-                                                         frames=_count_frames(args, root), async_writer=async_writer_used, args=args, root=root)
+                                                         frames=_count_frames(args, root), async_writer=async_writer_used, args=args, root=root,
+                                                         conditioning_cache=cond_report)
 
         produced_frames = None
         post_failure = None
@@ -381,14 +385,15 @@ def run_deforum(*args):
             if produced_frames is None:
                 produced_frames = _count_frames(args, root)
             return None, None, None, _failed_report_html(timing, f"{type(post_failure).__name__}: {post_failure}", png_writer,
-                                                         frames=produced_frames, async_writer=async_writer_used, args=args, root=root)
+                                                         frames=produced_frames, async_writer=async_writer_used, args=args, root=root,
+                                                         conditioning_cache=cond_report)
 
         # Total Job Time ends here (after renderer, drain, post-processing, settings save and p.close()).
         timing.stop('total')
         status = STATUS_INTERRUPTED if shared.state.interrupted else STATUS_COMPLETED
         writer_stats = png_writer.stats() if png_writer is not None else None
         report = build_report(status, timing, writer_stats, frames=produced_frames, fps=video_args.fps,
-                              video_created=video_created, async_writer=async_writer_used)
+                              video_created=video_created, async_writer=async_writer_used, conditioning_cache=cond_report)
         save_report_json(report, args.outdir, root.timestring)
         report_html = report.to_html()
         # Publish the report before exposing successful API completion.

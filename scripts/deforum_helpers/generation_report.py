@@ -169,12 +169,24 @@ TEXT_LABELS = {
 TEXT_ORDER = ("render_loop", "model_call", "writer_worker", "producer_wait", "final_drain", "ffmpeg", "total")
 
 
+def conditioning_cache_snapshot(enabled, cache):
+    """Actual per-job usage, not the current UI preference. None means the job never reached the decision."""
+    if enabled is None:
+        return None
+    hits = cache.hits if cache is not None else 0
+    misses = cache.misses if cache is not None else 0
+    bypasses = cache.bypassed if cache is not None else 0
+    status = "OFF" if not enabled else ("ON" if hits or misses else "BYPASSED")
+    return {"status": status, "hits": hits, "misses": misses, "bypasses": bypasses}
+
+
 class GenerationReport:
     """Latest-job report. Every field except ``status`` is optional and shown only when it was actually measured."""
 
-    def __init__(self, status, frames=None, output_seconds=None, note=None, async_writer=None, **timings):
+    def __init__(self, status, frames=None, output_seconds=None, note=None, async_writer=None, conditioning_cache=None, **timings):
         self.status = status
         self.async_writer = async_writer  # actual per-job state (True/False); None when unknown
+        self.conditioning_cache = dict(conditioning_cache) if conditioning_cache is not None else None
         self.frames = frames
         self.output_seconds = output_seconds
         self.note = note
@@ -187,7 +199,7 @@ class GenerationReport:
         """Machine-readable version of the same report; all timings are unrounded seconds."""
         result = {"schema_version": 1, "status": self.status, "timings": dict(self.timings)}
         for key, value in (("frames", self.frames), ("output_duration_seconds", self.output_seconds),
-                           ("async_png_writer", self.async_writer), ("note", self.note)):
+                           ("async_png_writer", self.async_writer), ("conditioning_cache", self.conditioning_cache), ("note", self.note)):
             if value is not None:
                 result[key] = value
         return result
@@ -203,6 +215,13 @@ class GenerationReport:
             lines.append(f"Output Duration: {format_seconds(self.output_seconds)}")
         if self.async_writer is not None:
             lines.append(f"Async PNG Writer: {'ON' if self.async_writer else 'OFF'}")
+        if self.conditioning_cache is not None:
+            cache = self.conditioning_cache
+            lines.append(f"Conditioning Cache: {cache['status']}")
+            if cache["status"] != "OFF":
+                lines.append(f"Cache Hits: {cache['hits']}")
+                lines.append(f"Cache Misses: {cache['misses']}")
+                lines.append(f"Cache Bypasses: {cache['bypasses']}")
         for key in TEXT_ORDER:
             if key in self.timings:
                 lines.append(f"{TEXT_LABELS[key]}: {format_seconds(self.timings[key])}")
@@ -219,6 +238,11 @@ class GenerationReport:
             head.append(f'<span class="neo-report-fact"><b>{esc(format_seconds(self.output_seconds))}</b> video</span>')
         if self.async_writer is not None:
             head.append(f'<span class="neo-report-fact">Async PNG Writer <b>{"ON" if self.async_writer else "OFF"}</b></span>')
+        if self.conditioning_cache is not None:
+            cache = self.conditioning_cache
+            head.append(f'<span class="neo-report-fact">Conditioning Cache <b>{esc(cache["status"])}</b></span>')
+            if cache["status"] != "OFF":
+                head.append(f'<span class="neo-report-fact">Hits <b>{cache["hits"]}</b> · Misses <b>{cache["misses"]}</b> · Bypasses <b>{cache["bypasses"]}</b></span>')
         parts = ['<div class="neo-report">', '<div class="neo-report-head">' + "".join(head) + "</div>"]
         if self.note:
             parts.append(f'<div class="neo-report-note">{esc(self.note)}</div>')
@@ -263,7 +287,7 @@ def save_report_json(report, outdir, timestring):
                 pass
 
 
-def build_report(status, timing, writer_stats=None, frames=None, fps=None, video_created=False, note=None, async_writer=None):
+def build_report(status, timing, writer_stats=None, frames=None, fps=None, video_created=False, note=None, async_writer=None, conditioning_cache=None):
     """Assemble a report from a ``JobTiming`` and optional ``AsyncPngWriter.stats()``.
 
     Output duration is derived (``frames / fps``) only when a video was actually stitched from those frames.
@@ -276,12 +300,13 @@ def build_report(status, timing, writer_stats=None, frames=None, fps=None, video
         timings["writer_worker"] = writer_stats.get("worker_seconds")
         timings["producer_wait"] = writer_stats.get("producer_wait_seconds")
     return GenerationReport(status, frames=frames, output_seconds=output_seconds,
-                            note=short_note(note) if note else None, async_writer=async_writer, **timings)
+                            note=short_note(note) if note else None, async_writer=async_writer,
+                            conditioning_cache=conditioning_cache, **timings)
 
 
-def failure_report(note, timing=None, writer_stats=None, frames=None, async_writer=None):
+def failure_report(note, timing=None, writer_stats=None, frames=None, async_writer=None, conditioning_cache=None):
     """Report for a job that failed. The note is a short reason (no traceback); details stay in the console."""
     note = "Error: " + str(note)  # "Error" keeps the legacy failure check in ui_elements.generate_wan_video working
     if timing is None:
-        return GenerationReport(STATUS_FAILED, frames=frames, note=short_note(note), async_writer=async_writer)
-    return build_report(STATUS_FAILED, timing, writer_stats=writer_stats, frames=frames, note=note, async_writer=async_writer)
+        return GenerationReport(STATUS_FAILED, frames=frames, note=short_note(note), async_writer=async_writer, conditioning_cache=conditioning_cache)
+    return build_report(STATUS_FAILED, timing, writer_stats=writer_stats, frames=frames, note=note, async_writer=async_writer, conditioning_cache=conditioning_cache)

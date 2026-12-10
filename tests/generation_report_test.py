@@ -357,7 +357,8 @@ class Harness:
     """Loads run_deforum.py under a fake package with every Forge-dependent import stubbed (no real Forge involved)."""
 
     def __init__(self, tmp_path, monkeypatch, *, async_setting=False, mode="2D", ffmpeg=None, make_gif=False,
-                 close_error=None, render_error=None, post_error=None, store_ram=False):
+                 close_error=None, render_error=None, post_error=None, store_ram=False,
+                 cond_setting=False, cond_counts=(0, 0, 0), interrupted=False):
         self.tmp = tmp_path
         self.calls = []
         self.close_calls = 0
@@ -376,7 +377,7 @@ class Harness:
         self.outdir = outdir
         state = SimpleNamespace(interrupted=False)
         opts = SimpleNamespace(data={"deforum_async_png_writer_enabled": async_setting, "deforum_enable_persistent_settings": True,
-                                     "deforum_persistent_settings_path": "x"}, outdir_samples="", outdir_img2img_samples="")
+                                     "deforum_persistent_settings_path": "x", "deforum_conditioning_cache_enabled": cond_setting}, outdir_samples="", outdir_img2img_samples="")
         _stub("modules")
         shared = _stub("modules.shared", opts=opts, state=state, sd_model=object(),
                        total_tqdm=SimpleNamespace(clear=lambda: None))
@@ -424,9 +425,13 @@ class Harness:
             video = SimpleNamespace(store_frames_in_ram=store_ram, skip_video_creation=False, frame_interpolation_engine="None",
                                     make_gif=make_gif, r_upscale_video=False, delete_imgs=False, delete_input_frames=False, fps=10,
                                     add_soundtrack="None")
-            return True, root, args, anim, video, None, None, None, None, None, None
+            return True, root, args, anim, video, None, SimpleNamespace(use_looper=False), None, None, None, None
 
         def render(args, anim, video, parseq, loop, cn, freeu, kohya, root):
+            cache = getattr(root, "conditioning_cache", None)
+            if cache is not None:
+                cache.hits, cache.misses, cache.bypassed = cond_counts
+            state.interrupted = interrupted
             if render_error:
                 (outdir / f"{timestring}_000000000.png").write_bytes(b"x")
                 raise render_error
@@ -487,6 +492,42 @@ def test_run_success_async_writer_on_and_off(tmp_path, monkeypatch):
     off = Harness(tmp_path / "b", monkeypatch, async_setting=False) if (tmp_path / "b").mkdir() is None else None
     text = _text(off.run()[3])
     assert "Async PNG Writer: OFF" in text and "PNG Writer Worker Activity" not in text
+
+
+@pytest.mark.parametrize("enabled,mode,counts,expected", [
+    (False, "2D", (0, 0, 0), "OFF"),
+    (True, "2D", (8, 2, 1), "ON"),
+    (True, "2D", (0, 1, 0), "ON"),
+    (True, "2D", (0, 0, 3), "BYPASSED"),
+    (True, "2D", (0, 0, 0), "BYPASSED"),
+    (True, "Video Input", (0, 0, 0), "BYPASSED"),
+])
+def test_conditioning_cache_report_actual_state(tmp_path, monkeypatch, enabled, mode, counts, expected):
+    h = Harness(tmp_path, monkeypatch, cond_setting=enabled, mode=mode, cond_counts=counts)
+    page = h.run()[3]
+    text = _text(page)
+    assert f"Conditioning Cache: {expected}" in text
+    assert f"Conditioning Cache <b>{expected}</b>" in page
+    data = json.loads((h.outdir / f"{h.timestring}_report.json").read_text(encoding="utf-8"))
+    assert data["conditioning_cache"] == dict(zip(("status", "hits", "misses", "bypasses"), (expected, *counts)))
+    if expected != "OFF":
+        for label, count in zip(("Hits", "Misses", "Bypasses"), counts):
+            assert f"Cache {label}: {count}" in text
+    else:
+        assert "Cache Hits:" not in text
+
+
+@pytest.mark.parametrize("outcome", ["render_failure", "post_failure", "interrupted"])
+def test_conditioning_cache_report_partial_job(tmp_path, monkeypatch, outcome):
+    h = Harness(tmp_path, monkeypatch, cond_setting=True, cond_counts=(2, 1, 0),
+                render_error=ValueError("render") if outcome == "render_failure" else None,
+                post_error=ValueError("post") if outcome == "post_failure" else None,
+                interrupted=outcome == "interrupted")
+    text = _text(h.run()[3])
+    assert "Status: " + ("Interrupted" if outcome == "interrupted" else "Failed") in text
+    assert "Conditioning Cache: ON" in text and "Cache Hits: 2" in text
+    data = json.loads((h.outdir / f"{h.timestring}_report.json").read_text(encoding="utf-8"))
+    assert data["conditioning_cache"] == {"status": "ON", "hits": 2, "misses": 1, "bypasses": 0}
 
 
 def test_writer_state_follows_actual_activation_not_setting(tmp_path, monkeypatch):
