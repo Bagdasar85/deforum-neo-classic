@@ -23,6 +23,7 @@ from modules import ui_components
 # noinspection PyUnresolvedReferences
 from modules.shared import opts, cmd_opts, OptionInfo, options_section
 
+from .async_png_options import ASYNC_PNG_OPTION_KEY, ASYNC_PNG_DEFAULT
 from .subtitle_handler import get_user_values
 from .video_audio_utilities import find_ffmpeg_binary
 
@@ -87,11 +88,11 @@ def on_ui_settings():
            True)
 
     # The Asynchronous PNG Writing control now lives in the Deforum "Overview" tab. The option itself stays registered
-    # (same key, same persisted value, default OFF) so Forge keeps loading/saving it and opts.set() keeps working.
+    # (same key, same persisted value, default ON for missing keys) so Forge keeps loading/saving it and opts.set() keeps working.
     # section[0] is None => Forge's Settings page skips it (no duplicate control); unlike visible=False or
     # do_not_save=True this does not make opts.set() refuse the change.
-    opts.add_option("deforum_async_png_writer_enabled",
-                    OptionInfo(False, "Asynchronous PNG Writing", gr.Checkbox, section=(None, "Deforum")))
+    opts.add_option(ASYNC_PNG_OPTION_KEY,
+                    OptionInfo(ASYNC_PNG_DEFAULT, "Asynchronous PNG Writing", gr.Checkbox, section=(None, "Deforum")))
 
     add_subsection("Deforum Preview Settings")
     add_dd("deforum_preview",

@@ -25,12 +25,12 @@ sync only through user-input (``.input``) callbacks plus explicit fan-out from t
 import gradio as gr
 
 from .general_utils import get_app_version, get_deforum_version
+from .async_png_options import ASYNC_PNG_OPTION_KEY, get_async_png_option
 
 # Canonical component name -> mirrored in Overview. Order is the order of the Overview output lists.
 OVERVIEW_FIELDS = ('W', 'H', 'animation_mode', 'max_frames', 'fps', 'diffusion_cadence',
                    'sampler', 'scheduler', 'steps', 'seed')
 
-ASYNC_PNG_OPTION_KEY = 'deforum_async_png_writer_enabled'
 
 SCHEDULE_NOTE = (
     "Values here are base values. Keyframes schedules (e.g. seed, steps, strength schedules on the Keyframes tab) "
@@ -41,7 +41,7 @@ ASYNC_PNG_NOTE = (
     "<b>Experimental.</b> Encodes and writes PNG frames in a background thread. Applies to the Legacy 2D and "
     "Legacy 3D render paths only; other modes (Video Input, Interpolation, Wan Video) and the experimental render "
     "core / frames-in-RAM mode are not affected and keep writing synchronously. Takes effect on the next job, no "
-    "restart needed. Default: off."
+    "restart needed. Default: on."
 )
 
 
@@ -136,6 +136,8 @@ def build_overview_tab(d, da, dv):
             ov['async_png'] = gr.Checkbox(label="Asynchronous PNG Writing", value=_get_async_png_option(), interactive=True,
                                           elem_id='deforum_overview_async_png',
                                           info="Forge option " + ASYNC_PNG_OPTION_KEY + " (not part of generation settings JSON).")
+            # Forge UiLoadsave runs after on_ui_tabs and must not restore a second, stale value from ui-config.json.
+            ov['async_png'].do_not_save_to_config = True
             gr.HTML("<small>" + ASYNC_PNG_NOTE + "</small>", elem_classes=['neo-note'])
     return ov
 
@@ -147,11 +149,8 @@ def mirror_components(ov):
 # ---- Async PNG option (the one existing, persistent Forge option; no independent state) -------------------------------
 
 def _get_async_png_option():
-    try:
-        from modules.shared import opts
-        return bool(opts.data.get(ASYNC_PNG_OPTION_KEY, False))
-    except Exception:
-        return False
+    from modules.shared import opts
+    return get_async_png_option(opts)
 
 
 def set_async_png_option(value):
@@ -162,7 +161,7 @@ def set_async_png_option(value):
         changed = shared.opts.set(ASYNC_PNG_OPTION_KEY, value)
         if changed:
             shared.opts.save(shared.config_filename)
-        elif shared.opts.data.get(ASYNC_PNG_OPTION_KEY, False) != value:
+        elif get_async_png_option(shared.opts) != value:
             raise RuntimeError("opts.set() refused the change")
     except Exception as e:
         print(f"Deforum Overview: could not change '{ASYNC_PNG_OPTION_KEY}': {e}")
@@ -221,3 +220,4 @@ def sync_initial_values(ov, canonical):
     """After the initial settings load wrote canonical ``.value`` directly, refresh the mirrors' initial values."""
     for name in OVERVIEW_FIELDS:
         ov[name].value = fps_to_number(canonical[name].value) if name == 'fps' else canonical[name].value
+    ov['async_png'].value = _get_async_png_option()

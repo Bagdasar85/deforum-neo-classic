@@ -93,6 +93,10 @@ try:
         eid = c["props"].get("elem_id")
         if eid:
             by_elem.setdefault(eid, []).append(c["id"])
+    async_component = interface.blocks[by_elem["deforum_overview_async_png"][0]]
+    assert async_component.do_not_save_to_config is True
+    assert async_component.value is True  # missing Forge option defaults to ON
+    result["async_png_excluded_from_ui_defaults"] = True
     result["duplicate_elem_ids"] = sorted(e for e, ids in by_elem.items() if len(ids) > 1)
     result["overview_settings_path_components"] = len(by_elem.get("deforum_overview_settings_path", []))
     result["settings_file_labels"] = sorted(c["props"].get("elem_id") or "" for c in cfg["components"] if c["props"].get("label") == "Settings File")

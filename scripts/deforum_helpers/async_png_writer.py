@@ -44,7 +44,7 @@ PART_SUFFIX = ".part"  # applied to the final path, e.g. frame.png -> frame.png.
 
 
 def should_use_async_png_writer(setting_enabled, animation_mode, use_experimental_render_core, store_frames_in_ram):
-    """Activation rule: opt-in setting, Legacy 2D/3D only, and not the experimental core or RAM frame storage."""
+    """Activation rule: enabled setting, Legacy 2D/3D only, and not the experimental core or RAM frame storage."""
     return bool(setting_enabled) \
         and animation_mode in ('2D', '3D') \
         and not use_experimental_render_core \

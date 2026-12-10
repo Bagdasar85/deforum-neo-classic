@@ -25,6 +25,7 @@ from modules.processing import Processed, StableDiffusionProcessingImg2Img
 from .args import get_component_names, process_args
 from .deforum_tqdm import DeforumTQDM
 from .async_png_writer import AsyncPngWriter, should_use_async_png_writer
+from .async_png_options import get_async_png_option, async_png_disabled_reasons
 from .generation_report import JobTiming, build_report, failure_report, count_produced_frames, STATUS_COMPLETED, STATUS_INTERRUPTED
 from .save_images import dump_frames_cache, reset_frames_cache
 from .frame_interpolation import process_video_interpolation
@@ -167,9 +168,13 @@ def run_deforum(*args):
             JobStatusTracker().update_phase(job_id, DeforumJobPhase.GENERATING)
             JobStatusTracker().update_output_info(job_id, outdir=args.outdir, timestring=root.timestring)
             timing.start('render_loop')  # Render Loop: renderer dispatch (incl. PNG writer setup) until the renderer returns
+            png_enabled = get_async_png_option(shared.opts)
+            experimental_core = is_use_experimental_render_core(anim_args)
+            png_reasons = async_png_disabled_reasons(png_enabled, anim_args.animation_mode,
+                                                     experimental_core, video_args.store_frames_in_ram)
+            print("Deforum Async PNG Writer: " + ("OFF (" + "; ".join(png_reasons) + ")" if png_reasons else "ON"))
             if anim_args.animation_mode == '2D' or anim_args.animation_mode == '3D':
-                if should_use_async_png_writer(shared.opts.data.get("deforum_async_png_writer_enabled", False),
-                                               anim_args.animation_mode, is_use_experimental_render_core(anim_args),
+                if should_use_async_png_writer(png_enabled, anim_args.animation_mode, experimental_core,
                                                video_args.store_frames_in_ram):
                     png_writer = AsyncPngWriter()
                     root.async_png_writer = png_writer

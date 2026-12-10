@@ -41,7 +41,7 @@ A preliminary comparison of twelve 96-frame generation jobs on Forge Neo 2.32 pr
 
 Total job time was approximately **4% lower** with asynchronous writing enabled. The optimization does not change the diffusion algorithms or artistic parameters. Actual gains depend on the workload and system.
 
-The option is available under **Overview → Performance** for supported Classic 2D/3D rendering paths. It is currently disabled by default in version 1.012; default enablement is planned. A known startup synchronization issue may require toggling the checkbox off and back on. The Generation Report shows whether the writer was actually active for the job.
+The option is available under **Overview → Performance** for supported Classic 2D/3D rendering paths. Starting with version 1.013, it is enabled by default when no saved Forge preference exists. Explicit saved OFF preferences are preserved. The checkbox is excluded from Forge UI Defaults so its value follows the actual Forge option; startup behavior still awaits runtime validation. The Generation Report shows whether the writer was actually active for the job.
 
 ## Compatibility
 
@@ -53,7 +53,7 @@ Primary development and testing environment:
 | Operating system | Windows 11 |
 | Python | 3.13.15 |
 | PyTorch | 2.14.0+cu130 |
-| Neo Classic | [1.012](VERSION) |
+| Neo Classic | [1.013](VERSION) |
 
 Successful Classic generation workflows have been observed with SDXL and Z-Image Turbo. The environment above is a tested configuration, not a minimum requirement or a guarantee of compatibility with every model and Forge version.
 
