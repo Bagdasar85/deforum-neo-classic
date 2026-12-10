@@ -239,9 +239,10 @@ def update_settings_path(path):
     return path
 
 
-def load_all_settings(*args, ui_launch=False, update_path=False, **kwargs):
+def load_all_settings(*args, ui_launch=False, update_path=False, strict=False, **kwargs):
     import gradio as gr
-    set_pending_shifter_output_root(None)  # reset on every load; set again below only if the loaded JSON has the field
+    if not strict:
+        set_pending_shifter_output_root(None)  # startup/legacy load keeps its existing reset behavior
     settings_path = args[0].strip()
     settings_path = clean_gradio_path_strings(settings_path)
     settings_path = os.path.realpath(settings_path)
@@ -249,7 +250,9 @@ def load_all_settings(*args, ui_launch=False, update_path=False, **kwargs):
     data = {settings_component_names[i]: args[i+1] for i in range(len(settings_component_names))}
     
     # First check webui root for deforum_settings.txt if no specific path is provided
-    if settings_path == get_default_settings_path() or not os.path.exists(settings_path):
+    if strict and not os.path.isfile(settings_path):
+        raise FileNotFoundError(settings_path)
+    if not strict and (settings_path == get_default_settings_path() or not os.path.exists(settings_path)):
         # Check for a settings file in webui root
         from modules import paths_internal
         webui_root_settings = os.path.join(paths_internal.script_path, "deforum_settings.txt")
@@ -275,10 +278,14 @@ def load_all_settings(*args, ui_launch=False, update_path=False, **kwargs):
     try:
         with open(settings_path, "r", encoding='utf-8') as f:
             jdata = json.load(f)
+            if strict and not isinstance(jdata, dict):
+                raise ValueError('Settings must be a JSON object')
             handle_deprecated_settings(jdata)
             if 'animation_prompts' in jdata:
                 jdata['prompts'] = jdata['animation_prompts']
     except Exception as e:
+        if strict:
+            raise
         print(f"Error loading settings file: {str(e)}")
         # If there's an error loading the file, fall back to default settings
         default_path = get_default_settings_path()
@@ -292,12 +299,15 @@ def load_all_settings(*args, ui_launch=False, update_path=False, **kwargs):
                 return [settings_path] + list(data.values()) + [""]
         with open(settings_path, "r", encoding='utf-8') as f:
             jdata = json.load(f)
+            if strict and not isinstance(jdata, dict):
+                raise ValueError('Settings must be a JSON object')
             handle_deprecated_settings(jdata)
             if 'animation_prompts' in jdata:
                 jdata['prompts'] = jdata['animation_prompts']
 
     # Optional field that has no UI component: remember it for the next Generate
-    set_pending_shifter_output_root(jdata.get(SHIFTER_OUTPUT_ROOT_KEY))
+    if not strict:
+        set_pending_shifter_output_root(jdata.get(SHIFTER_OUTPUT_ROOT_KEY))
     if jdata.get(SHIFTER_OUTPUT_ROOT_KEY):
         print(f"{SHIFTER_OUTPUT_ROOT_KEY} found in settings: {jdata.get(SHIFTER_OUTPUT_ROOT_KEY)}")
 
@@ -332,6 +342,9 @@ def load_all_settings(*args, ui_launch=False, update_path=False, **kwargs):
 
         result[key] = val
 
+    if strict:
+        set_pending_shifter_output_root(jdata.get(SHIFTER_OUTPUT_ROOT_KEY))
+
     # Include the settings path in the results
     if ui_launch:
         updates = {key: gr.update(value=value) for key, value in result.items()}
@@ -343,7 +356,7 @@ def load_all_settings(*args, ui_launch=False, update_path=False, **kwargs):
         return list(result.values())
 
 
-def load_video_settings(*args, **kwargs):
+def load_video_settings(*args, strict=False, **kwargs):
     video_settings_path = args[0].strip()
     video_settings_path = clean_gradio_path_strings(video_settings_path)
     video_settings_path = os.path.realpath(video_settings_path)
@@ -351,7 +364,9 @@ def load_video_settings(*args, **kwargs):
     data = {vid_args_names[i]: args[i+1] for i in range(0, len(vid_args_names))}
     
     # First check webui root for deforum_settings.txt if no specific path is provided
-    if video_settings_path == get_default_settings_path() or not os.path.exists(video_settings_path):
+    if strict and not os.path.isfile(video_settings_path):
+        raise FileNotFoundError(video_settings_path)
+    if not strict and (video_settings_path == get_default_settings_path() or not os.path.exists(video_settings_path)):
         # Check for a settings file in webui root
         from modules import paths_internal
         webui_root_settings = os.path.join(paths_internal.script_path, "deforum_settings.txt")
@@ -374,8 +389,12 @@ def load_video_settings(*args, **kwargs):
     try:
         with open(video_settings_path, "r", encoding='utf-8') as f:
             jdata = json.load(f)
+            if strict and not isinstance(jdata, dict):
+                raise ValueError('Settings must be a JSON object')
             handle_deprecated_settings(jdata)
     except Exception as e:
+        if strict:
+            raise
         print(f"Error loading video settings file: {str(e)}")
         # If there's an error loading the file, fall back to default settings
         default_path = get_default_settings_path()
@@ -386,6 +405,8 @@ def load_video_settings(*args, **kwargs):
             return [data[name] for name in vid_args_names]
         with open(video_settings_path, "r", encoding='utf-8') as f:
             jdata = json.load(f)
+            if strict and not isinstance(jdata, dict):
+                raise ValueError('Settings must be a JSON object')
             handle_deprecated_settings(jdata)
         
     ret = []

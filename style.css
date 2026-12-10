@@ -544,3 +544,45 @@ Contact the authors: https://deforum.github.io/
 	#tab_deforum_interface .neo-row > .neo-cell { flex-basis: 100% !important; }
 	#tab_deforum_interface .neo-row-seed > .neo-cell { flex-basis: 140px !important; }
 }
+
+
+/* Deforum settings errors only: native modal, bounded technical details. */
+#deforum_error_dialog { padding: 0 !important; min-height: 0 !important; border: 0 !important; }
+#deforum_error_dialog .neo-error-dialog {
+    width: min(560px, calc(100vw - 32px));
+    max-height: calc(100vh - 48px);
+    box-sizing: border-box;
+    overflow: auto;
+    margin: auto;
+    padding: 24px;
+    border: 1px solid var(--neo-border-soft, #555);
+    border-radius: 12px;
+    background: var(--neo-bg-raised, #20242c);
+    color: var(--neo-text, #eee);
+    text-align: left;
+    overflow-wrap: anywhere;
+}
+#deforum_error_dialog .neo-error-dialog::backdrop { background: rgba(0, 0, 0, .55); }
+#deforum_error_dialog .neo-error-dialog h2 { font-size: 18px; font-weight: 600; margin: 0 0 12px; }
+#deforum_error_dialog .neo-error-dialog p { margin: 0 0 16px; }
+#deforum_error_dialog .neo-error-dialog summary { cursor: pointer; }
+#deforum_error_dialog .neo-error-details {
+    max-height: 30vh;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    margin: 8px 0;
+    padding: 10px;
+    border: 1px solid var(--neo-border-soft, #555);
+    border-radius: 6px;
+}
+#deforum_error_dialog .neo-error-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+#deforum_error_dialog .neo-error-actions button {
+    padding: 7px 14px;
+    border: 1px solid var(--neo-border-soft, #555);
+    border-radius: 6px;
+    background: var(--neo-bg-raised, #20242c);
+    color: inherit;
+    cursor: pointer;
+}
+#deforum_error_dialog [data-neo-error-close] { border-color: var(--neo-accent, #62c1cd); }

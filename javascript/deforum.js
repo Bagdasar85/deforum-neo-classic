@@ -31,3 +31,34 @@ function submit_deforum(){
 
     return res
 }
+
+// Deforum-only modal. Gradio updates the HTML; the browser owns focus, Escape and modal behavior.
+onUiUpdate(function () {
+    const root = gradioApp();
+    const dialog = root.querySelector('#deforum_error_dialog dialog[data-neo-error]');
+    if (!dialog || dialog.dataset.neoBound) return;
+    dialog.dataset.neoBound = '1';
+    dialog.querySelector('[data-neo-error-close]').addEventListener('click', () => dialog.close());
+    const copy = dialog.querySelector('[data-neo-error-copy]');
+    copy.addEventListener('click', async () => {
+        const text = Array.from(dialog.querySelectorAll('h2, p, pre')).map(el => el.textContent).join('\n');
+        let ok = false;
+        try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                await navigator.clipboard.writeText(text);
+                ok = true;
+            }
+        } catch (_) {}
+        if (!ok) {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.cssText = 'position:absolute;left:-9999px;top:0;';
+            dialog.appendChild(ta);
+            ta.select();
+            try { ok = document.execCommand('copy'); } catch (_) {}
+            ta.remove();
+        }
+        copy.textContent = ok ? 'Copied' : 'Copy failed';
+    });
+    if (!dialog.open) dialog.showModal();
+});

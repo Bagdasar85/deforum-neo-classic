@@ -26,6 +26,7 @@ from .ui_overview import (OVERVIEW_FIELDS, get_startup_banner, mirror_components
 from scripts.deforum_extend_paths import deforum_sys_extend
 import gradio as gr
 import os
+from .ui_error_dialog import settings_path_error, error_dialog_html
 
 def on_ui_tabs():
     # extend paths using sys.path.extend so we can access all of our files and folders
@@ -156,6 +157,9 @@ def on_ui_tabs():
                     load_settings_btn = gr.Button('Load All Settings', elem_id='deforum_load_settings_btn', elem_classes=['neo-btn'])
                     load_video_settings_btn = gr.Button('Load Video Settings', elem_id='deforum_load_video_settings_btn', elem_classes=['neo-btn'])
 
+        error_dialog = gr.HTML(value="", elem_id='deforum_error_dialog')
+        error_dialog.do_not_save_to_config = True
+
         component_list = [components[name] for name in get_component_names()]
 
         submit.click(
@@ -182,25 +186,34 @@ def on_ui_tabs():
             outputs=[],
         )
         
-        # Create a path update function
-        def path_updating_load_settings(*args):
-            path = args[0]
-            settings_path.value = path
-            return load_all_settings(*args)
-            
+        # Explicit loads must not silently fall back to default settings.
+        def checked_load(loader, args, operation):
+            problem = settings_path_error(args[0], operation)
+            if problem:
+                return None, error_dialog_html(*problem)
+            try:
+                return list(loader(*args, strict=True)), ""
+            except Exception as exc:
+                print(f"{operation}: {type(exc).__name__}: {exc}")
+                return None, error_dialog_html("Settings could not be loaded",
+                                               "The selected file could not be read or interpreted. Settings were not loaded.",
+                                               f"{type(exc).__name__}: {exc}")
+
         # Overview mirrors (UI-only, not canonical) are refreshed from the same loader result.
         overview = components['overview']
         overview_mirrors = mirror_components(overview)
         settings_names = get_settings_component_names()
 
         def load_all_with_overview(*args):
-            res = list(path_updating_load_settings(*args))
-            return res + overview_updates_from(res, settings_names)
+            res, error = checked_load(load_all_settings, args, "Load All Settings")
+            if res is None:
+                return [gr.update() for _ in settings_component_list + overview_mirrors] + [error]
+            return res + overview_updates_from(res, settings_names) + [""]
 
         load_settings_btn.click(
             fn=wrap_gradio_call(load_all_with_overview),
             inputs=[settings_path] + settings_component_list,
-            outputs=settings_component_list + overview_mirrors,
+            outputs=settings_component_list + overview_mirrors + [error_dialog],
         )
 
         # Paste & Load: the browser clipboard is read client-side (js runs BEFORE fn and its return value replaces the
@@ -223,29 +236,19 @@ def on_ui_tabs():
         }
         '''
 
-        def paste_and_load_settings(*args):
-            from .general_utils import clean_gradio_path_strings
+        def paste_and_load_with_overview(*args):
             path = args[0]
-            n_outputs = 1 + len(settings_component_list)
+            unchanged = [gr.update() for _ in [settings_path] + settings_component_list + overview_mirrors]
             if not isinstance(path, str) or path.startswith(PASTE_FAIL_PREFIX):
                 reason = path[len(PASTE_FAIL_PREFIX):] if isinstance(path, str) else 'no data'
-                print(f"Paste & Load: clipboard read failed ({reason}); nothing loaded.")
-                gr.Warning(f"Paste & Load: clipboard read failed ({reason}). Settings were not loaded.")
-                return [gr.update() for _ in range(n_outputs)]
-            check_path = clean_gradio_path_strings(path.strip())
-            if not os.path.isfile(os.path.realpath(check_path)):
-                print(f"Paste & Load: settings file not found: {check_path}")
-                gr.Warning(f"Paste & Load: settings file not found: {check_path}. Settings were not loaded.")
-                return [path] + [gr.update() for _ in range(n_outputs - 1)]
-            return [path] + list(load_all_settings(path, *args[1:]))
+                return unchanged + [error_dialog_html("Clipboard unavailable",
+                    "Copy a settings file path and try again, or enter the path manually.", reason)]
+            res, error = checked_load(load_all_settings, args, "Paste & Load")
+            if res is None:
+                return unchanged + [error]
+            return [path] + res + overview_updates_from(res, settings_names) + [""]
 
-        def paste_and_load_with_overview(*args):
-            # Single Paste & Load entry point (right panel); only the fan-out to the Overview mirrors is added on top of
-            # paste_and_load_settings (which keeps its own n_outputs arity).
-            res = list(paste_and_load_settings(*args))
-            return res + overview_updates_from(res[1:], settings_names)
-
-        paste_outputs = [settings_path] + settings_component_list + overview_mirrors
+        paste_outputs = [settings_path] + settings_component_list + overview_mirrors + [error_dialog]
         paste_load_btn.click(
             fn=wrap_gradio_call(paste_and_load_with_overview),
             _js=paste_load_js,
@@ -253,23 +256,19 @@ def on_ui_tabs():
             outputs=paste_outputs,
         )
 
-        # Create a path update function for video settings
-        def path_updating_load_video_settings(*args):
-            path = args[0]
-            settings_path.value = path
-            return load_video_settings(*args)
-            
         video_settings_names = list(DeforumOutputArgs().keys())
 
         def load_video_with_overview(*args):
-            res = list(path_updating_load_video_settings(*args))
+            res, error = checked_load(load_video_settings, args, "Load Video Settings")
+            if res is None:
+                return [gr.update() for _ in video_settings_component_list] + [gr.update(), error]
             fps_update = overview_updates_from(res, video_settings_names)[OVERVIEW_FIELDS.index('fps')]
-            return res + [fps_update]
+            return res + [fps_update, ""]
 
         load_video_settings_btn.click(
             fn=wrap_gradio_call(load_video_with_overview),
             inputs=[settings_path] + video_settings_component_list,
-            outputs=video_settings_component_list + [overview['fps']],
+            outputs=video_settings_component_list + [overview['fps'], error_dialog],
         )
 
         # Overview <-> canonical bidirectional sync (user-input callbacks), Seed random, Async PNG option.
