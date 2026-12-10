@@ -298,6 +298,29 @@ def test_html_structure_copytext_and_escaping():
     assert page.index("Render Loop") < page.index("Total Job Time")
 
 
+def test_json_report_roundtrip_and_optional_fields(tmp_path):
+    report = gr_mod.GenerationReport("Completed", frames=96, output_seconds=4.0,
+                                     async_writer=False, total=45.041234, final_drain=0.0)
+    assert gr_mod.save_report_json(report, tmp_path, "20260101000000")
+    path = tmp_path / "20260101000000_report.json"
+    assert json.loads(path.read_text(encoding="utf-8")) == {
+        "schema_version": 1, "status": "Completed", "frames": 96,
+        "output_duration_seconds": 4.0, "async_png_writer": False,
+        "timings": {"total": 45.041234, "final_drain": 0.0}}
+    assert gr_mod.save_report_json(gr_mod.failure_report("bad"), tmp_path, "20260101000000")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["status"] == "Failed" and "frames" not in data and "async_png_writer" not in data
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_json_write_failure_is_nonfatal(tmp_path, monkeypatch):
+    def fail(*args):
+        raise OSError("disk error")
+    monkeypatch.setattr(gr_mod.os, "replace", fail)
+    assert not gr_mod.save_report_json(gr_mod.GenerationReport("Completed"), tmp_path, "20260101000000")
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_unknown_timing_field_rejected():
     with pytest.raises(TypeError):
         gr_mod.GenerationReport("Completed", bogus=1.0)
@@ -458,6 +481,9 @@ def test_run_success_async_writer_on_and_off(tmp_path, monkeypatch):
     text = _text(on.run()[3])
     assert "Status: Completed" in text and "Async PNG Writer: ON" in text and "PNG Writer Worker Activity" in text
     assert "Frames: 4" in text
+    data = json.loads((on.outdir / f"{on.timestring}_report.json").read_text(encoding="utf-8"))
+    assert data["status"] == "Completed" and data["frames"] == 4 and data["async_png_writer"] is True
+    assert "total" in data["timings"]
     off = Harness(tmp_path / "b", monkeypatch, async_setting=False) if (tmp_path / "b").mkdir() is None else None
     text = _text(off.run()[3])
     assert "Async PNG Writer: OFF" in text and "PNG Writer Worker Activity" not in text
@@ -478,6 +504,8 @@ def test_failure_report_includes_writer_state_frames_and_copy_text(tmp_path, mon
     text = _text(html_out)
     assert out[0] is None and "Status: Failed" in text and "Async PNG Writer: ON" in text
     assert "Frames: 1" in text and "Async PNG Writer <b>ON</b>" in html_out
+    data = json.loads((h.outdir / f"{h.timestring}_report.json").read_text(encoding="utf-8"))
+    assert data["status"] == "Failed" and data["frames"] == 1 and data["async_png_writer"] is True
     assert h.close_calls == 1  # closed on render failure too
     (tmp_path / "b").mkdir()
     h = Harness(tmp_path / "b", monkeypatch, async_setting=False, render_error=ValueError("bad"))

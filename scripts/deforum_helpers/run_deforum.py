@@ -26,7 +26,7 @@ from .args import get_component_names, process_args
 from .deforum_tqdm import DeforumTQDM
 from .async_png_writer import AsyncPngWriter, should_use_async_png_writer
 from .async_png_options import get_async_png_option, async_png_disabled_reasons
-from .generation_report import JobTiming, build_report, failure_report, count_produced_frames, STATUS_COMPLETED, STATUS_INTERRUPTED
+from .generation_report import JobTiming, build_report, failure_report, count_produced_frames, save_report_json, STATUS_COMPLETED, STATUS_INTERRUPTED
 from .save_images import dump_frames_cache, reset_frames_cache
 from .frame_interpolation import process_video_interpolation
 from .general_utils import get_deforum_version, get_commit_date
@@ -47,7 +47,7 @@ last_vid_data = None
 PNG_WRITER_DRAIN_TIMEOUT = 600  # seconds; a drain that times out fails the job instead of reporting success
 
 
-def _failed_report_html(timing, note, writer=None, frames=None, async_writer=None):
+def _failed_report_html(timing, note, writer=None, frames=None, async_writer=None, args=None, root=None):
     """Report HTML for a failed job (shown in the same fixed report slot; the traceback stays in the console).
 
     Closes the still-open intervals at the failure point and includes whatever was measured so far.
@@ -61,7 +61,9 @@ def _failed_report_html(timing, note, writer=None, frames=None, async_writer=Non
             writer_stats = writer.stats()
         except Exception:
             writer_stats = None
-    return failure_report(note, timing, writer_stats, frames=frames, async_writer=async_writer).to_html()
+    report = failure_report(note, timing, writer_stats, frames=frames, async_writer=async_writer)
+    save_report_json(report, getattr(args, "outdir", None), getattr(root, "timestring", None))
+    return report.to_html()
 
 
 def _count_frames(args, root):
@@ -254,7 +256,7 @@ def run_deforum(*args):
             # Returned after the finally block so the PNG writer has been drained/shut down and its stats are complete.
             _close_pipeline(p)  # attempted on failure too; never masks job_failure
             return None, None, None, _failed_report_html(timing, f"{type(job_failure).__name__}: {job_failure}", png_writer,
-                                                         frames=_count_frames(args, root), async_writer=async_writer_used)
+                                                         frames=_count_frames(args, root), async_writer=async_writer_used, args=args, root=root)
 
         produced_frames = None
         post_failure = None
@@ -369,17 +371,19 @@ def run_deforum(*args):
             if produced_frames is None:
                 produced_frames = _count_frames(args, root)
             return None, None, None, _failed_report_html(timing, f"{type(post_failure).__name__}: {post_failure}", png_writer,
-                                                         frames=produced_frames, async_writer=async_writer_used)
-
-        if (not shared.state.interrupted):
-            JobStatusTracker().complete_job(root.job_id)
+                                                         frames=produced_frames, async_writer=async_writer_used, args=args, root=root)
 
         # Total Job Time ends here (after renderer, drain, post-processing, settings save and p.close()).
         timing.stop('total')
         status = STATUS_INTERRUPTED if shared.state.interrupted else STATUS_COMPLETED
         writer_stats = png_writer.stats() if png_writer is not None else None
-        report_html = build_report(status, timing, writer_stats, frames=produced_frames, fps=video_args.fps,
-                                   video_created=video_created, async_writer=async_writer_used).to_html()
+        report = build_report(status, timing, writer_stats, frames=produced_frames, fps=video_args.fps,
+                              video_created=video_created, async_writer=async_writer_used)
+        save_report_json(report, args.outdir, root.timestring)
+        report_html = report.to_html()
+        # Publish the report before exposing successful API completion.
+        if status == STATUS_COMPLETED:
+            JobStatusTracker().complete_job(root.job_id)
 
     # The 4th output (html_info) is the compact Generation Report; generation_info_js keeps the generation metadata.
     return processed.images, root.timestring, generation_info_js, report_html

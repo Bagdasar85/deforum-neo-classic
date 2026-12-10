@@ -50,7 +50,9 @@ itself) are never summed into any aggregate. A metric that was not measured is s
 """
 
 import html
+import json
 import os
+import tempfile
 import re
 import threading
 import time
@@ -181,6 +183,15 @@ class GenerationReport:
             raise TypeError(f"unknown timing field(s): {sorted(unknown)}")
         self.timings = {k: v for k, v in timings.items() if v is not None}
 
+    def to_dict(self):
+        """Machine-readable version of the same report; all timings are unrounded seconds."""
+        result = {"schema_version": 1, "status": self.status, "timings": dict(self.timings)}
+        for key, value in (("frames", self.frames), ("output_duration_seconds", self.output_seconds),
+                           ("async_png_writer", self.async_writer), ("note", self.note)):
+            if value is not None:
+                result[key] = value
+        return result
+
     def to_text(self):
         """Stable plain-text block used by the Copy action. Fixed line order; absent values are omitted."""
         lines = ["Deforum Generation Report", f"Status: {self.status}"]
@@ -225,6 +236,31 @@ class GenerationReport:
         parts.append(f'<pre class="neo-report-copytext" hidden>{esc(self.to_text())}</pre>')
         parts.append("</div>")
         return "".join(parts)
+
+
+def save_report_json(report, outdir, timestring):
+    """Publish the latest report for this output series atomically; never fail the generation."""
+    if not outdir or not timestring:
+        return False
+    temporary = None
+    try:
+        path = os.path.join(outdir, f"{timestring}_report.json")
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=outdir,
+                                         prefix=f"{timestring}_report_", suffix=".part", delete=False) as stream:
+            temporary = stream.name
+            json.dump(report.to_dict(), stream, ensure_ascii=False, indent=2, allow_nan=False)
+            stream.write("\n")
+        os.replace(temporary, path)
+        return True
+    except Exception as exc:
+        print(f"WARNING: Deforum could not save Generation Report JSON: {exc}")
+        return False
+    finally:
+        if temporary is not None:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
 
 
 def build_report(status, timing, writer_stats=None, frames=None, fps=None, video_created=False, note=None, async_writer=None):
