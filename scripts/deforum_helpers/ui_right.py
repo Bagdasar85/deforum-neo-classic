@@ -28,6 +28,7 @@ import gradio as gr
 import os
 import traceback
 from .ui_error_dialog import settings_path_error, error_dialog_html
+from .ui_icons import RESULT_TOOL_ICONS, COPY_FLASH_ICONS, button_icon_style
 
 def on_ui_tabs():
     # extend paths using sys.path.extend so we can access all of our files and folders
@@ -76,40 +77,52 @@ def on_ui_tabs():
 
                 # Single preview viewport. Forge's create_output_panel() builds, inside Column #deforum_results_panel:
                 #   Group #deforum_gallery_container -> [Gallery #deforum_gallery, hidden Video #deforum_player]
-                #   Row .image-buttons, hidden File, Group -> [infotext, html_log #html_log_deforum, ...]
-                # Re-entering those existing containers adds the video HTML to the SAME Group as the Gallery (the viewport)
-                # and the Show/Update/Close row to the same Column; style.css orders the row between preview and report.
-                # Forge core is untouched; the native Gallery and its utility buttons stay as they are.
+                #   Row #image_buttons_deforum (.image-buttons) -> Forge's utility ToolButtons (open folder, save, save zip, send to ...)
+                #   hidden File, Group -> [infotext, html_log #html_log_deforum, ...]
+                # Re-entering those existing containers adds the video HTML to the SAME Group as the Gallery (the viewport) and the
+                # Deforum buttons to the SAME Row as Forge's utility buttons, so there is one toolbar. style.css puts the Deforum
+                # buttons on the left and Forge's on the right (flex order) and draws every icon from ui_icons.py.
+                # Forge core is untouched; the native Gallery and its utility buttons keep their ids and callbacks.
                 gallery_container = deforum_gallery.parent
                 results_panel = gallery_container.parent
+                toolbar = next((c for c in results_panel.children if getattr(c, 'elem_id', None) == f"image_buttons_{id_part}"), None)
                 with gallery_container:
                     i1 = gr.HTML(None, elem_id='deforum_video_area', elem_classes=['neo-video-area'], visible=False)
                 components['i1'] = i1
-                with results_panel:
-                    with gr.Row(variant='compact', elem_id='deforum_video_controls', elem_classes=['neo-row', 'neo-video-controls']):
-                        btn = gr.Button("Show video", elem_id='deforum_show_video_btn', elem_classes=['neo-btn', 'neo-btn-compact'],
-                                        variant='secondary', scale=0, min_width=0)
-                        close_btn = gr.Button("Close", elem_id='deforum_close_video_btn', elem_classes=['neo-btn', 'neo-btn-compact'],
-                                              variant='secondary', visible=False, scale=0, min_width=0)
-                        copy_report_btn = gr.Button("Copy report", elem_id='deforum_copy_report_btn', elem_classes=['neo-btn', 'neo-btn-compact'],
-                                                    variant='secondary', scale=0, min_width=0)
+                if toolbar is None:  # Forge changed its panel layout: keep the controls usable in a row of our own
+                    with results_panel:
+                        toolbar = gr.Row(elem_id=f"image_buttons_{id_part}", elem_classes=['image-buttons'])
+                with toolbar:
+                    # Show/Update/Close are separate buttons so each state has a fixed Lucide icon, label and tooltip.
+                    # DOM order is Show|Update, Copy report, Close: Copy report never moves when the video opens or closes.
+                    tool_classes = ['neo-icon-btn']
+                    btn = gr.Button("Show video", elem_id='deforum_show_video_btn', elem_classes=tool_classes, variant='secondary',
+                                    scale=0, min_width=0, tooltip="Show video")
+                    update_btn = gr.Button("Update video", elem_id='deforum_update_video_btn', elem_classes=tool_classes, variant='secondary',
+                                           visible=False, scale=0, min_width=0, tooltip="Update video")
+                    copy_report_btn = gr.Button("Copy report", elem_id='deforum_copy_report_btn', elem_classes=tool_classes + ['neo-icon-btn-copy'],
+                                                variant='secondary', scale=0, min_width=0, tooltip="Copy report")
+                    close_btn = gr.Button("Close video", elem_id='deforum_close_video_btn', elem_classes=tool_classes, variant='secondary',
+                                          visible=False, scale=0, min_width=0, tooltip="Close video")
                 components['btn'] = btn
+                gr.HTML(button_icon_style(RESULT_TOOL_ICONS, flash_icons=COPY_FLASH_ICONS), elem_id='deforum_toolbar_icon_style', elem_classes=['neo-style-holder'])
 
                 # Copy report: purely client-side. The plain-text report travels inside the report HTML (hidden <pre>), so no extra
                 # Generate output is needed. A gr.Button + js is used because <script>/inline handlers inside gr.HTML are not reliable.
+                # Feedback never touches the button's text or size: data-neo-flash swaps the icon mask and aria-label carries the message.
                 copy_report_js = '''
                 async () => {
                     const btn = document.getElementById('deforum_copy_report_btn');
-                    const flash = (label) => {
+                    const flash = (state, label) => {
                         if (!btn) { return; }
-                        if (!btn.dataset.neoLabel) { btn.dataset.neoLabel = btn.textContent; }
-                        btn.textContent = label;
+                        btn.dataset.neoFlash = state;
+                        btn.setAttribute('aria-label', label);
                         clearTimeout(btn._neoFlash);
-                        btn._neoFlash = setTimeout(() => { btn.textContent = btn.dataset.neoLabel; }, 1400);
+                        btn._neoFlash = setTimeout(() => { delete btn.dataset.neoFlash; btn.removeAttribute('aria-label'); }, 1400);
                     };
                     const src = document.querySelector('#html_log_deforum .neo-report-copytext');
                     const text = src ? src.textContent.trim() : '';
-                    if (!text) { flash('No report yet'); return []; }
+                    if (!text) { flash('empty', 'No report yet'); return []; }
                     let ok = false;
                     try {
                         if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -127,28 +140,32 @@ def on_ui_tabs():
                         try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
                         document.body.removeChild(ta);
                     }
-                    flash(ok ? 'Copied' : 'Copy failed');
+                    ok ? flash('ok', 'Copied') : flash('fail', 'Copy failed');
                     return [];
                 }
                 '''
                 copy_report_btn.click(fn=None, inputs=[], outputs=[], _js=copy_report_js, show_progress='hidden')
 
-                def show_vid():  # Show video button related func
+                def show_vid():  # Show / Update video buttons related func
                     from .run_deforum import last_vid_data  # get latest vid preview data (this import needs to stay inside the function!)
                     return {
                         i1: gr.update(value=last_vid_data or "<p class='neo-video-empty'>No video available yet. Generate first, then click Update video.</p>", visible=True),
                         close_btn: gr.update(visible=True),
-                        btn: gr.update(value="Update video", visible=True),
+                        update_btn: gr.update(visible=True),
+                        btn: gr.update(visible=False),
                     }
-                btn.click(fn=show_vid, inputs=[], outputs=[i1, close_btn, btn])
+                video_outputs = [i1, close_btn, update_btn, btn]
+                btn.click(fn=show_vid, inputs=[], outputs=video_outputs)
+                update_btn.click(fn=show_vid, inputs=[], outputs=video_outputs)
 
                 def close_vid():  # Close video button related func
                     return {
                         i1: gr.update(value=None, visible=False),
                         close_btn: gr.update(visible=False),
-                        btn: gr.update(value="Show video", visible=True),
+                        update_btn: gr.update(visible=False),
+                        btn: gr.update(visible=True),
                     }
-                close_btn.click(fn=close_vid, inputs=[], outputs=[i1, close_btn, btn])
+                close_btn.click(fn=close_vid, inputs=[], outputs=video_outputs)
 
                 with gr.Row(variant='compact', equal_height=False, elem_id='deforum_settings_row', elem_classes=['neo-row', 'neo-row-settings']):
                     settings_path = gr.Textbox(get_default_settings_path(), elem_id='deforum_settings_path', label="Settings File", info="Settings are automatically loaded on startup. Path can be relative to webui folder OR full/absolute.", scale=1, min_width=0, max_lines=1, elem_classes=['neo-cell', 'neo-path-field'])

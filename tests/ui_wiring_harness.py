@@ -74,6 +74,10 @@ def fake_output_panel(id_part, folder):  # same container shape as Forge's creat
     with gr.Column(elem_id=f"{id_part}_results_panel"):
         with gr.Group(elem_id=f"{id_part}_gallery_container"):
             gallery = gr.Gallery(elem_id=f"{id_part}_gallery")
+        with gr.Row(elem_id=f"image_buttons_{id_part}", elem_classes="image-buttons"):  # Forge's utility ToolButtons, same ids/order
+            for eid, glyph in ((f"{id_part}_open_folder", "F"), (f"save_{id_part}", "S"), (f"save_zip_{id_part}", "Z"),
+                               (f"{id_part}_send_to_img2img", "I"), (f"{id_part}_send_to_inpaint", "P"), (f"{id_part}_send_to_extras", "E")):
+                gr.Button(glyph, elem_id=eid, elem_classes=["tool"])
         html_log = gr.HTML(elem_id=f"html_log_{id_part}")
         gen_info = gr.Textbox(visible=False)
     return SimpleNamespace(gallery=gallery, generation_info=gen_info, html_log=html_log)
@@ -131,6 +135,25 @@ try:
     result["copy_js_reads_report"] = [bool(d.get("js")) and "neo-report-copytext" in d["js"] and "clipboard" in d["js"] for d in copy]
     result["copy_js"] = copy[0].get("js") if copy else None
     result["copy_has_server_fn"] = [d.get("backend_fn") for d in copy]
+    row = by_elem["image_buttons_deforum"][0]
+    def find(node, cid):
+        if node["id"] == cid:
+            return node
+        for ch in node.get("children", []):
+            r = find(ch, cid)
+            if r:
+                return r
+    row_node = find(cfg["layout"], row)
+    result["toolbar_children"] = [comps[c["id"]]["props"].get("elem_id") for c in row_node.get("children", [])]
+    result["toolbar_count"] = len(by_elem["image_buttons_deforum"])
+    result["video_controls_row_present"] = "deforum_video_controls" in by_elem
+    result["toolbar_buttons"] = {comps[c["id"]]["props"].get("elem_id"): {
+        "value": comps[c["id"]]["props"].get("value"), "visible": comps[c["id"]]["props"].get("visible", True),
+        "tooltip": comps[c["id"]]["props"].get("webui_tooltip")} for c in row_node.get("children", [])}
+    result["icon_style_html"] = comps[by_elem["deforum_toolbar_icon_style"][0]]["props"].get("value")
+    result["show_deps"] = [[comps[o]["props"].get("elem_id") for o in d["outputs"]] for d in deps_for("deforum_show_video_btn")]
+    result["update_deps"] = [[comps[o]["props"].get("elem_id") for o in d["outputs"]] for d in deps_for("deforum_update_video_btn")]
+    result["close_deps"] = [[comps[o]["props"].get("elem_id") for o in d["outputs"]] for d in deps_for("deforum_close_video_btn")]
     result["report_slot_is_html"] = comps[by_elem["html_log_deforum"][0]]["type"]
 except Exception:
     result["error"] = traceback.format_exc()

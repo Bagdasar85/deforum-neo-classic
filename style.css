@@ -102,7 +102,7 @@ Contact the authors: https://deforum.github.io/
 	--neo-border: #343C47;
 	--neo-border-soft: #2B323D;
 	--neo-viewport-bg: var(--neo-bg-inset);
-	--neo-report-h: 136px;
+	--neo-report-h: 190px;
 
 	/* Map the palette onto Gradio theme variables, scoped to this extension only */
 	--body-text-color: var(--neo-text);
@@ -279,8 +279,8 @@ Contact the authors: https://deforum.github.io/
 	z-index: 2;
 }
 
-/* Right column order inside Forge's #deforum_results_panel (a flex column): preview, utility buttons, video controls
-   (added last in DOM, default order), then the report group. Only the report group is moved, by one step. */
+/* Right column order inside Forge's #deforum_results_panel (a flex column): preview, one toolbar row (#image_buttons_deforum),
+   then the report group. The video controls live in the toolbar row now, so only the report group is moved, by one step. */
 #tab_deforum_interface #deforum_results_panel > :has(#html_log_deforum) {
 	order: 1;
 }
@@ -291,7 +291,11 @@ Contact the authors: https://deforum.github.io/
 	height: var(--neo-report-h);
 	min-height: var(--neo-report-h);
 	max-height: var(--neo-report-h);
-	overflow: auto;
+	overflow-x: hidden;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scrollbar-width: thin;
+	scrollbar-color: var(--neo-border) transparent;
 	box-sizing: border-box;
 	padding: var(--neo-space-2) var(--neo-space-3);
 	background: var(--neo-bg-raised);
@@ -299,6 +303,16 @@ Contact the authors: https://deforum.github.io/
 	border-radius: var(--neo-radius-panel);
 	overflow-wrap: anywhere;
 }
+#tab_deforum_interface #html_log_deforum::-webkit-scrollbar { width: 10px; }
+#tab_deforum_interface #html_log_deforum::-webkit-scrollbar-track { background: transparent; }
+#tab_deforum_interface #html_log_deforum::-webkit-scrollbar-thumb {
+	background: var(--neo-border);
+	border: 2px solid var(--neo-bg-raised);
+	border-radius: 6px;
+}
+#tab_deforum_interface #html_log_deforum::-webkit-scrollbar-thumb:hover { background: var(--neo-text-subdued); }
+#tab_deforum_interface #html_log_deforum * { max-width: 100%; overflow-wrap: anywhere; }
+#tab_deforum_interface #html_log_deforum details { max-width: 100%; }
 #tab_deforum_interface #html_log_deforum pre {
 	white-space: pre-wrap;
 	max-width: 100%;
@@ -324,7 +338,7 @@ Contact the authors: https://deforum.github.io/
 #tab_deforum_interface #html_log_deforum .neo-report-fact { color: var(--neo-text-subdued); }
 #tab_deforum_interface #html_log_deforum .neo-report-fact b { color: var(--neo-text); font-weight: 600; }
 #tab_deforum_interface #html_log_deforum .neo-report-note { color: var(--neo-text-subdued); margin-bottom: var(--neo-space-1); }
-#tab_deforum_interface #html_log_deforum .neo-report-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 var(--neo-space-4); }
+#tab_deforum_interface #html_log_deforum .neo-report-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 var(--neo-space-4); }
 #tab_deforum_interface #html_log_deforum .neo-report-sub {
 	font-size: 11px;
 	letter-spacing: .02em;
@@ -335,7 +349,7 @@ Contact the authors: https://deforum.github.io/
 }
 #tab_deforum_interface #html_log_deforum .neo-report-row { display: flex; justify-content: space-between; gap: var(--neo-space-2); }
 #tab_deforum_interface #html_log_deforum .neo-report-k { color: var(--neo-text-subdued); min-width: 0; }
-#tab_deforum_interface #html_log_deforum .neo-report-v { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#tab_deforum_interface #html_log_deforum .neo-report-v { font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
 
 /* Global identity row: name + version left, "Show more info" right, both vertically centered */
 #tab_deforum_interface .neo-identity-row {
@@ -446,8 +460,76 @@ Contact the authors: https://deforum.github.io/
 	overflow-wrap: anywhere;
 }
 
-/* Video controls: compact row directly under the preview. The video is letterboxed (contain) on the palette, never cropped. */
-#tab_deforum_interface .neo-video-controls { justify-content: flex-start; margin-top: var(--neo-space-2); }
+/* Results toolbar: ONE row under the preview. Forge's own Row #image_buttons_deforum (its utility ToolButtons, right group) also
+   holds the Deforum buttons (left group). Flex order: Deforum buttons 1 | spacer 2 | Forge buttons 3. Every button is the same
+   square icon button; its text (emoji / label) stays in the DOM as the accessible name but is not painted (font-size 0), and the
+   Lucide icon is a currentColor mask drawn in ::before (masks generated in ui_icons.py). Rows wrap instead of overlapping. */
+#tab_deforum_interface #image_buttons_deforum {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: flex-start;
+	gap: var(--neo-space-2);
+	margin: 0;
+	padding: 0;
+}
+#tab_deforum_interface #image_buttons_deforum::before {
+	content: "";
+	order: 2;
+	flex: 1 1 0;
+	min-width: 0;
+}
+#tab_deforum_interface #image_buttons_deforum > button {
+	order: 3;
+	flex: 0 0 auto !important;
+	width: var(--neo-control-h) !important;
+	min-width: var(--neo-control-h) !important;
+	max-width: var(--neo-control-h) !important;
+	height: var(--neo-control-h) !important;
+	min-height: var(--neo-control-h) !important;
+	max-height: var(--neo-control-h) !important;
+	margin: 0;
+	padding: 0 !important;
+	align-self: center;
+	box-sizing: border-box;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	overflow: hidden;
+	font-size: 0 !important;
+	line-height: 0;
+	color: var(--neo-text);
+	background: var(--neo-bg-raised);
+	border: 1px solid var(--neo-border);
+	border-radius: var(--neo-radius-control);
+	cursor: pointer;
+	transition: background-color .12s ease, border-color .12s ease, color .12s ease;
+}
+#tab_deforum_interface #image_buttons_deforum > button.hidden { display: none !important; }
+#tab_deforum_interface #image_buttons_deforum > button.neo-icon-btn { order: 1; }
+#tab_deforum_interface #image_buttons_deforum > button::before {
+	content: "";
+	display: block;
+	flex: 0 0 auto;
+	width: 18px;
+	height: 18px;
+	background-color: currentColor;
+	-webkit-mask-repeat: no-repeat;
+	mask-repeat: no-repeat;
+	-webkit-mask-position: center;
+	mask-position: center;
+	-webkit-mask-size: contain;
+	mask-size: contain;
+}
+#tab_deforum_interface #image_buttons_deforum > button:hover:not(:disabled) { background: var(--neo-bg-hover); color: var(--neo-accent); }
+#tab_deforum_interface #image_buttons_deforum > button:focus:not(:focus-visible) { outline: none; }
+#tab_deforum_interface #image_buttons_deforum > button:focus-visible {
+	outline: 2px solid var(--neo-accent);
+	outline-offset: 2px;
+}
+#tab_deforum_interface #deforum_copy_report_btn[data-neo-flash="ok"] { color: var(--neo-accent); border-color: var(--neo-accent); }
+#tab_deforum_interface #deforum_copy_report_btn:is([data-neo-flash="fail"], [data-neo-flash="empty"]) { color: #E0848A; border-color: #E0848A; }
+/* The video is letterboxed (contain) on the palette, never cropped. */
 #tab_deforum_interface .neo-video-area {
 	overflow: hidden;
 	padding: 0;

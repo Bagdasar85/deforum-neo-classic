@@ -671,7 +671,7 @@ const fs = require('fs');
 const src = fs.readFileSync(process.argv[2], 'utf8');
 const scenario = process.argv[3];
 const text = 'Deforum Generation Report\nStatus: Completed';
-const button = { textContent: 'Copy report', dataset: {} };
+const button = { textContent: 'Copy report', dataset: {}, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; } };
 const copied = [];
 global.document = {
   getElementById: (id) => (id === 'deforum_copy_report_btn' ? button : null),
@@ -686,35 +686,72 @@ Object.defineProperty(global, 'navigator', { configurable: true, value: scenario
 } } } });
 const fn = eval('(' + src + ')');
 fn().then((ret) => {
-  console.log(JSON.stringify({ label: button.textContent, copied, ret }));
+  console.log(JSON.stringify({ text: button.textContent, flash: button.dataset.neoFlash, label: button.attrs['aria-label'], copied, ret }));
   process.exit(0);
 });
 """
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
-@pytest.mark.parametrize("scenario,label,copied", [
-    ("ok", "Copied", ["Deforum Generation Report\nStatus: Completed"]),
-    ("empty", "No report yet", []),
-    ("reject", "Copy failed", ["exec:copy"]),
-    ("legacy_ok", "Copied", ["exec:copy"]),
+@pytest.mark.parametrize("scenario,flash,label,copied", [
+    ("ok", "ok", "Copied", ["Deforum Generation Report\nStatus: Completed"]),
+    ("empty", "empty", "No report yet", []),
+    ("reject", "fail", "Copy failed", ["exec:copy"]),
+    ("legacy_ok", "ok", "Copied", ["exec:copy"]),
 ])
-def test_copy_js_behaviour_in_node(ui_facts, tmp_path, scenario, label, copied):
+def test_copy_js_behaviour_in_node(ui_facts, tmp_path, scenario, flash, label, copied):
     (tmp_path / "copy.js").write_text(ui_facts["copy_js"], encoding="utf-8")
     (tmp_path / "driver.js").write_text(NODE_DRIVER, encoding="utf-8")
     out = subprocess.run(["node", str(tmp_path / "driver.js"), str(tmp_path / "copy.js"), scenario], capture_output=True, text=True, timeout=30)
     assert out.returncode == 0, out.stderr
     got = json.loads(out.stdout.strip().splitlines()[-1])
-    assert got["label"] == label and got["copied"] == copied and got["ret"] == []
+    assert got["flash"] == flash and got["label"] == label and got["copied"] == copied and got["ret"] == []
+    assert got["text"] == "Copy report"  # feedback never rewrites the button text (the icon and size stay intact)
 
 
 def test_css_report_slot_geometry_and_legacy_blocks_hidden():
     css = (REPO / "style.css").read_text(encoding="utf-8")
-    assert "--neo-report-h: 136px;" in css
+    assert "--neo-report-h: 190px;" in css
     slot = css.split("#tab_deforum_interface #html_log_deforum {", 1)[1].split("}", 1)[0]
-    for rule in ("height: var(--neo-report-h);", "min-height: var(--neo-report-h);", "max-height: var(--neo-report-h);", "overflow: auto;"):
+    for rule in ("height: var(--neo-report-h);", "min-height: var(--neo-report-h);", "max-height: var(--neo-report-h);", "overflow-x: hidden;", "overflow-y: auto;"):
         assert rule in slot
     assert "#html_log_deforum .performance { display: none !important; }" in css
+
+
+def test_ui_single_toolbar_row(ui_facts):
+    assert ui_facts["toolbar_count"] == 1 and ui_facts["video_controls_row_present"] is False
+    kids = ui_facts["toolbar_children"]
+    stock = ["deforum_open_folder", "save_deforum", "save_zip_deforum", "deforum_send_to_img2img", "deforum_send_to_inpaint", "deforum_send_to_extras"]
+    assert kids[:6] == stock  # Forge's own buttons keep their ids and order
+    assert kids[6:] == ["deforum_show_video_btn", "deforum_update_video_btn", "deforum_copy_report_btn", "deforum_close_video_btn"]
+    btns = ui_facts["toolbar_buttons"]
+    assert [btns[k]["visible"] for k in kids[6:]] == [True, False, True, False]
+    assert [btns[k]["value"] for k in kids[6:]] == ["Show video", "Update video", "Copy report", "Close video"]
+
+
+def test_ui_video_buttons_wiring(ui_facts):
+    expected = ["deforum_video_area", "deforum_close_video_btn", "deforum_update_video_btn", "deforum_show_video_btn"]
+    assert ui_facts["show_deps"] == ui_facts["update_deps"] == ui_facts["close_deps"] == [expected]
+
+
+def test_toolbar_icons_tooltips_and_css():
+    import re
+    from scripts.deforum_helpers import ui_icons
+    css = (REPO / "style.css").read_text(encoding="utf-8")
+    src = (REPO / "scripts" / "deforum_helpers" / "ui_right.py").read_text(encoding="utf-8")
+    for eid, name in ui_icons.RESULT_TOOL_ICONS.items():
+        assert name in ui_icons.icon_names(), name
+    style = ui_icons.button_icon_style(ui_icons.RESULT_TOOL_ICONS, flash_icons=ui_icons.COPY_FLASH_ICONS)
+    for eid in ui_icons.RESULT_TOOL_ICONS:
+        assert f"#{eid}::before" in style
+    assert style.count('data-neo-flash=') == 3 and "http" not in style.replace("http://www.w3.org/2000/svg", "")
+    for tip in ("Show video", "Update video", "Close video", "Copy report"):
+        assert f'tooltip="{tip}"' in src
+    assert "deforum_video_controls" not in src and "neo-video-controls" not in css
+    assert "#image_buttons_deforum::before" in css and "font-size: 0 !important;" in css and "button:focus-visible" in css
+    notices = (REPO / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+    for name in set(ui_icons.RESULT_TOOL_ICONS.values()) | set(ui_icons.COPY_FLASH_ICONS.values()):
+        assert name in notices, name
 
 
 def test_schedule_failure_presentation_and_legacy_json():

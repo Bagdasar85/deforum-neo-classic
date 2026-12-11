@@ -88,3 +88,15 @@ onUiUpdate(function () {
         dialog.addEventListener('close', unlock, {once: true});
     }
 });
+
+// A new Generation Report starts at the top. Opening <details> or resizing changes no text, so it never resets the scroll position.
+onUiUpdate(function () {
+    const host = gradioApp().querySelector('#html_log_deforum');
+    if (!host) return;
+    const signature = host.textContent;
+    if (host._neoReportText === undefined) { host._neoReportText = signature; return; }
+    if (host._neoReportText !== signature) {
+        host._neoReportText = signature;
+        host.scrollTop = 0;
+    }
+});
