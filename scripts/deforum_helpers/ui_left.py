@@ -163,7 +163,7 @@ def setup_deforum_left_side_ui():
     # Gradio's Change functions - hiding and renaming elements based on other elements
     # Show more info is applied directly from the native checkbox state in style.css,
     # including the initial render; no server callback or delayed HTML style is needed.
-    handle_change_functions(locals())
+    initial_visibility_rules = handle_change_functions(locals())
 
     # Set up Wan Generate button if it exists - with better error handling
     if 'wan_generate_button' in locals() and 'wan_generation_status' in locals():

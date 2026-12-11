@@ -905,12 +905,13 @@ def test_random_seed_and_append_timestring(ui_facts):
 def test_eta_schedules_live_in_keyframes_sampler_with_conditional_visibility(ui_facts):
     for name, path in ui_facts["eta_paths"].items():
         assert path[3:6] == ["Keyframes", "tabs", "Sampler"], name
-    assert ui_facts["sampler_change_outputs"] == ["enable_ddim_eta_scheduling", "enable_ancestral_eta_scheduling"]
+    assert ui_facts["sampler_change_outputs"] == ["enable_ddim_eta_scheduling", "enable_ancestral_eta_scheduling",
+                                                "ancestral_eta_schedule", "ddim_eta_schedule"]
     assert ui_facts["eta_handlers"]["ddim"] == [["ddim_eta_schedule"]]
     assert ui_facts["eta_handlers"]["anc"] == [["ancestral_eta_schedule"]]
     for name, path in ui_facts["extras_paths"].items():
         assert "Batch, Resume & Extras" in path, name
 
 
-def test_version_is_1_028():
-    assert (REPO / "VERSION").read_text(encoding="utf-8").strip() == "1.028"
+def test_version_is_1_029():
+    assert (REPO / "VERSION").read_text(encoding="utf-8").strip() == "1.029"

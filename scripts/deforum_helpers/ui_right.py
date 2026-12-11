@@ -21,6 +21,7 @@ from modules.call_queue import wrap_gradio_gpu_call
 from .run_deforum import run_deforum
 from .settings import save_settings, load_all_settings, load_video_settings, get_default_settings_path, update_settings_path
 from .ui_left import setup_deforum_left_side_ui
+from .gradio_funcs import apply_initial_visibility, wire_visibility_refresh
 from .ui_overview import get_startup_banner, wire_overview_controls, refresh_performance_options
 from scripts.deforum_extend_paths import deforum_sys_extend
 import gradio as gr
@@ -226,7 +227,7 @@ def on_ui_tabs():
                 return [gr.update() for _ in settings_component_list] + [error]
             return res + [""]
 
-        load_settings_btn.click(
+        load_all_event = load_settings_btn.click(
             fn=wrap_gradio_call(load_all_with_error),
             inputs=[settings_path] + settings_component_list,
             outputs=settings_component_list + [error_dialog],
@@ -265,7 +266,7 @@ def on_ui_tabs():
             return [path] + res + [""]
 
         paste_outputs = [settings_path] + settings_component_list + [error_dialog]
-        paste_load_btn.click(
+        paste_load_event = paste_load_btn.click(
             fn=wrap_gradio_call(paste_and_load),
             _js=paste_load_js,
             inputs=[settings_path] + settings_component_list,
@@ -278,7 +279,7 @@ def on_ui_tabs():
                 return [gr.update() for _ in video_settings_component_list] + [error]
             return res + [""]
 
-        load_video_settings_btn.click(
+        load_video_event = load_video_settings_btn.click(
             fn=wrap_gradio_call(load_video_with_error),
             inputs=[settings_path] + video_settings_component_list,
             outputs=video_settings_component_list + [error_dialog],
@@ -286,6 +287,8 @@ def on_ui_tabs():
 
         # Overview-only controls: FPS normalization, Seed random, Append timestring, Performance options.
         wire_overview_controls(overview)
+        wire_visibility_refresh(deforum_interface, components['initial_visibility_rules'],
+                                (load_all_event, paste_load_event, load_video_event), error_dialog)
         
     # handle settings loading on UI launch
     def trigger_load_general_settings():
@@ -322,6 +325,7 @@ def on_ui_tabs():
                 settings_component_name_to_obj[key].value = value['value']
         # Performance options come from Forge options, not from the settings file.
         refresh_performance_options(overview)
+        apply_initial_visibility(components['initial_visibility_rules'])
     # Always load settings on startup - either from persistent settings path (if enabled),
     # from webui root, or from the extension's default settings
     trigger_load_general_settings()

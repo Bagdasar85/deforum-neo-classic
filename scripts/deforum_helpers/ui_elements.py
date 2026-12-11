@@ -150,8 +150,8 @@ def get_tab_keyframes(d, da, dloopArgs):
                 with FormColumn() as both_anim_mode_motion_params_column:
                     translation_x = create_row(da.translation_x)
                     translation_y = create_row(da.translation_y)
-                is_3d_motion_column_visible = True  # FIXME init, overridden because default is 3D
-                with FormColumn(visible=is_3d_motion_column_visible) as only_3d_motion_column:
+                # Derived visibility is applied after startup settings load and on mode changes.
+                with FormColumn() as only_3d_motion_column:
                     with FormRow():
                         translation_z = create_gr_elem(da.translation_z)
                         reset_tr_z_button = ToolButton(elem_id='reset_tr_z_btn', value=emoji_utils.refresh,
@@ -236,7 +236,7 @@ def get_tab_keyframes(d, da, dloopArgs):
             with gr.TabItem("3D Depth Warping & FOV", elem_id='depth_warp_fov_tab') \
                     as depth_warp_fov_tab:
 
-                # FIXME this should only be visible if animation mode is "3D".
+                # The shared mode rules synchronize all depth rows and the message after loading.
                 is_visible = True
                 is_info_visible = is_visible
                 depth_warp_msg_html = gr.HTML(value='Please switch to 3D animation mode to view this section.',
@@ -251,13 +251,13 @@ def get_tab_keyframes(d, da, dloopArgs):
                 with FormRow(visible=is_visible) as depth_warp_row_2:
                     padding_mode = create_gr_elem(da.padding_mode)
                     sampling_mode = create_gr_elem(da.sampling_mode)
-                with FormRow(visible=is_visible):
+                with FormRow(visible=is_visible) as depth_warp_extended_row:
                     with gr.Accordion('Extended Depth Warp Settings', open=False):
                         with FormRow() as depth_warp_row_3:
                             aspect_ratio_use_old_formula = create_gr_elem(da.aspect_ratio_use_old_formula)
                         with FormRow() as depth_warp_row_4:
                             aspect_ratio_schedule = create_gr_elem(da.aspect_ratio_schedule)
-                with FormRow(visible=is_visible):
+                with FormRow(visible=is_visible) as depth_warp_fov_row:
                     with FormRow() as depth_warp_row_5:
                         fov_schedule = create_gr_elem(da.fov_schedule)
                     with FormRow() as depth_warp_row_6:
