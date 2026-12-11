@@ -27,7 +27,8 @@ from .deforum_tqdm import DeforumTQDM
 from .async_png_writer import AsyncPngWriter, should_use_async_png_writer
 from .async_png_options import get_async_png_option, async_png_disabled_reasons
 from .conditioning_cache import JobConditioningCache, get_conditioning_cache_option
-from .generation_report import conditioning_cache_snapshot, JobTiming, build_report, failure_report, count_produced_frames, save_report_json, STATUS_COMPLETED, STATUS_INTERRUPTED
+from .generation_report import conditioning_cache_snapshot, JobTiming, build_report, failure_report, count_produced_frames, save_report_json, api_failure_message, STATUS_COMPLETED, STATUS_INTERRUPTED
+from .output_lifecycle import discard_failed_output
 from .save_images import dump_frames_cache, reset_frames_cache
 from .frame_interpolation import process_video_interpolation
 from .general_utils import get_deforum_version, get_commit_date
@@ -48,7 +49,30 @@ last_vid_data = None
 PNG_WRITER_DRAIN_TIMEOUT = 600  # seconds; a drain that times out fails the job instead of reporting success
 
 
-def _failed_report_html(timing, note, writer=None, frames=None, async_writer=None, args=None, root=None, conditioning_cache=None, error=None):
+def _discard_output(root, job_id, writer_confirmed):
+    """Remove this job's brand-new, result-free output folder (see output_lifecycle.py); True only when it is gone.
+
+    ``writer_confirmed`` must be True only when no background write can still touch the folder. Never raises.
+    The API status then no longer advertises a folder that does not exist (job id and timestring are kept).
+    """
+    ownership = getattr(root, "output_ownership", None)
+    if ownership is None:
+        return False
+    try:
+        ram_frames = bool(getattr(root, "frames_cache", None))
+        if not discard_failed_output(ownership, writer_confirmed, ram_frames_present=ram_frames):
+            return False
+        if job_id is not None:
+            JobStatusTracker().update_output_info(job_id, outdir=None, timestring=getattr(root, "timestring", None))
+        print("Deforum: no results were produced, the empty output folder of this attempt was removed.")
+        return True
+    except Exception as exc:
+        print(f"{ORANGE}WARNING:{RESET_COLOR} output folder cleanup failed: {exc}")
+        return False
+
+
+def _failed_report_html(timing, note, writer=None, frames=None, async_writer=None, args=None, root=None, conditioning_cache=None, error=None,
+                        job_id=None, writer_confirmed=False):
     """Report HTML for a failed job (shown in the same fixed report slot; the traceback stays in the console).
 
     Closes the still-open intervals at the failure point and includes whatever was measured so far.
@@ -63,7 +87,9 @@ def _failed_report_html(timing, note, writer=None, frames=None, async_writer=Non
         except Exception:
             writer_stats = None
     report = failure_report(note, timing, writer_stats, frames=frames, async_writer=async_writer, conditioning_cache=conditioning_cache, error=error)
-    save_report_json(report, getattr(args, "outdir", None), getattr(root, "timestring", None))
+    # The HTML / Copy Report never depends on the folder. The JSON is published only for a folder that is kept.
+    if not _discard_output(root, job_id, writer_confirmed):
+        save_report_json(report, getattr(args, "outdir", None), getattr(root, "timestring", None))
     return report.to_html()
 
 
@@ -137,38 +163,46 @@ def run_deforum(*args):
         if args_loaded_ok is False:
             if times_to_run > 1:
                 print(f"{ORANGE}WARNING:{RESET_COLOR} skipped running from the following setting file, as it contains an invalid JSON: {os.path.basename(args_dict['custom_settings_file'][i].name)}")
+                _discard_output(root, None, True)  # the skipped file produced nothing: drop its fresh folder
                 continue
             else:
-                JobStatusTracker().fail_job(job_id, error_type="TERMINAL", message="Invalid settings file.")
                 print(f"{RED}ERROR!{RESET_COLOR} Couldn't load data from '{os.path.basename(args_dict['custom_settings_file'][i].name)}'. Make sure it's a valid JSON using a JSON validator")
-                return None, None, None, _failed_report_html(timing, "Invalid settings file (not valid JSON); details in the console")
+                failed_html = _failed_report_html(timing, "Invalid settings file (not valid JSON); details in the console",
+                                                  args=args, root=root, job_id=job_id, writer_confirmed=True)
+                JobStatusTracker().fail_job(job_id, error_type="TERMINAL", message="Invalid settings file.")
+                return None, None, None, failed_html
 
-        root.initial_clipskip = shared.opts.data.get("CLIP_stop_at_last_layers", 1)
-        root.initial_img2img_fix_steps = shared.opts.data.get("img2img_fix_steps", False)
-        root.initial_noise_multiplier = shared.opts.data.get("initial_noise_multiplier", 1.0)
-        root.initial_ddim_eta = shared.opts.data.get("eta_ddim", 0.0)
-        root.initial_ancestral_eta = shared.opts.data.get("eta_ancestral", 1.0)
-        root.job_id = job_id
-        root.job_timing = timing  # read by generate.py to accumulate Diffusion / Model Call time
+        try:  # a failure before the render loop must not leave this job's empty folder behind
+            root.initial_clipskip = shared.opts.data.get("CLIP_stop_at_last_layers", 1)
+            root.initial_img2img_fix_steps = shared.opts.data.get("img2img_fix_steps", False)
+            root.initial_noise_multiplier = shared.opts.data.get("initial_noise_multiplier", 1.0)
+            root.initial_ddim_eta = shared.opts.data.get("eta_ddim", 0.0)
+            root.initial_ancestral_eta = shared.opts.data.get("eta_ancestral", 1.0)
+            root.job_id = job_id
+            root.job_timing = timing  # read by generate.py to accumulate Diffusion / Model Call time
 
-        # clean up unused memory
-        reset_frames_cache(root)
-        gc.collect()
-        torch.cuda.empty_cache()
+            # clean up unused memory
+            reset_frames_cache(root)
+            gc.collect()
+            torch.cuda.empty_cache()
         
-        # Import them *here* or we add 3 seconds to initial webui launch-time. user doesn't feel it when we import inside the func:
-        from .render import render_animation, is_use_experimental_render_core
-        from .render_modes import render_input_video, render_animation_with_video_mask, render_interpolation
+            # Import them *here* or we add 3 seconds to initial webui launch-time. user doesn't feel it when we import inside the func:
+            from .render import render_animation, is_use_experimental_render_core
+            from .render_modes import render_input_video, render_animation_with_video_mask, render_interpolation
 
-        tqdm_backup = shared.total_tqdm
+            tqdm_backup = shared.total_tqdm
 
-        if not is_use_experimental_render_core(anim_args):  # The experimental core provides its own tqdm directly.
-            shared.total_tqdm = DeforumTQDM(args, anim_args, parseq_args, video_args)
+            if not is_use_experimental_render_core(anim_args):  # The experimental core provides its own tqdm directly.
+                shared.total_tqdm = DeforumTQDM(args, anim_args, parseq_args, video_args)
+        except BaseException:
+            _discard_output(root, job_id, True)
+            raise
 
         png_writer = None
         cond_cache = None
         cond_enabled = None
         job_failure = None
+        writer_confirmed = True  # no PNG writer -> no background writes; with a writer only a True shutdown() confirms it
         try:  # dispatch to appropriate renderer
             JobStatusTracker().update_phase(job_id, DeforumJobPhase.GENERATING)
             JobStatusTracker().update_output_info(job_id, outdir=args.outdir, timestring=root.timestring)
@@ -237,7 +271,6 @@ def run_deforum(*args):
                 png_writer.raise_if_failed()
         except Exception as e:
             job_failure = e
-            JobStatusTracker().fail_job(job_id, error_type="RETRYABLE", message="Generation error.")
             print("\n*START OF TRACEBACK*")
             traceback.print_exc()
             print("*END OF TRACEBACK*\n")
@@ -250,8 +283,11 @@ def run_deforum(*args):
                 print("Deforum Conditioning Cache: " + cond_cache.summary())
             if png_writer is not None:
                 root.async_png_writer = None
+                writer_confirmed = False
                 try:  # never mask the original exception; drains accepted writes and joins the workers
-                    if not png_writer.shutdown(PNG_WRITER_DRAIN_TIMEOUT):
+                    if png_writer.shutdown(PNG_WRITER_DRAIN_TIMEOUT):
+                        writer_confirmed = True
+                    else:
                         print(f"{ORANGE}WARNING:{RESET_COLOR} PNG writer threads did not stop in time.")
                 except Exception as shutdown_error:
                     print(f"{ORANGE}WARNING:{RESET_COLOR} PNG writer shutdown failed: {shutdown_error}")
@@ -268,9 +304,12 @@ def run_deforum(*args):
         if job_failure is not None:
             # Returned after the finally block so the PNG writer has been drained/shut down and its stats are complete.
             _close_pipeline(p)  # attempted on failure too; never masks job_failure
-            return None, None, None, _failed_report_html(timing, f"{type(job_failure).__name__}: {job_failure}", png_writer,
-                                                         frames=_count_frames(args, root), async_writer=async_writer_used, args=args, root=root,
-                                                         conditioning_cache=cond_report, error=job_failure)
+            failed_html = _failed_report_html(timing, f"{type(job_failure).__name__}: {job_failure}", png_writer,
+                                              frames=_count_frames(args, root), async_writer=async_writer_used, args=args, root=root,
+                                              conditioning_cache=cond_report, error=job_failure, job_id=job_id, writer_confirmed=writer_confirmed)
+            # Final status after the writer is down and the folder decision is made (outdir reflects the file system).
+            JobStatusTracker().fail_job(job_id, error_type="RETRYABLE", message=api_failure_message(job_failure))
+            return None, None, None, failed_html
 
         produced_frames = None
         post_failure = None
@@ -381,12 +420,13 @@ def run_deforum(*args):
             post_failure = close_error  # a close failure on its own is a job failure; it never masks an earlier one
             timing.stop('total')
         if post_failure is not None:
-            JobStatusTracker().fail_job(job_id, error_type="RETRYABLE", message="Post-processing error.")
             if produced_frames is None:
                 produced_frames = _count_frames(args, root)
-            return None, None, None, _failed_report_html(timing, f"{type(post_failure).__name__}: {post_failure}", png_writer,
-                                                         frames=produced_frames, async_writer=async_writer_used, args=args, root=root,
-                                                         conditioning_cache=cond_report, error=post_failure)
+            failed_html = _failed_report_html(timing, f"{type(post_failure).__name__}: {post_failure}", png_writer,
+                                              frames=produced_frames, async_writer=async_writer_used, args=args, root=root,
+                                              conditioning_cache=cond_report, error=post_failure, job_id=job_id, writer_confirmed=writer_confirmed)
+            JobStatusTracker().fail_job(job_id, error_type="RETRYABLE", message="Post-processing error.")
+            return None, None, None, failed_html
 
         # Total Job Time ends here (after renderer, drain, post-processing, settings save and p.close()).
         timing.stop('total')
@@ -394,7 +434,11 @@ def run_deforum(*args):
         writer_stats = png_writer.stats() if png_writer is not None else None
         report = build_report(status, timing, writer_stats, frames=produced_frames, fps=video_args.fps,
                               video_created=video_created, async_writer=async_writer_used, conditioning_cache=cond_report)
-        save_report_json(report, args.outdir, root.timestring)
+        # Interrupted before any result: same conservative policy as a failure (only a proven-empty new folder goes).
+        interrupted_empty = (status == STATUS_INTERRUPTED and not produced_frames
+                             and _discard_output(root, job_id, writer_confirmed))
+        if not interrupted_empty:
+            save_report_json(report, args.outdir, root.timestring)
         report_html = report.to_html()
         # Publish the report before exposing successful API completion.
         if status == STATUS_COMPLETED:

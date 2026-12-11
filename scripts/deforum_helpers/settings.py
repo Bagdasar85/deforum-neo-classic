@@ -140,6 +140,7 @@ def save_settings_from_animation_run(args, anim_args, parseq_args, loop_args, co
     args.__dict__["negative_prompts"] = args.negative_prompts
     exclude_keys = get_keys_to_exclude()
     settings_filename = full_out_file_path if full_out_file_path else os.path.join(args.outdir, f"{root.timestring}_settings.txt")
+    existed_before = os.path.exists(settings_filename)
     with open(settings_filename, "w+", encoding="utf-8") as f:
         s = {}
         # Include all argument dictionaries, including wan_args if provided
@@ -153,6 +154,9 @@ def save_settings_from_animation_run(args, anim_args, parseq_args, loop_args, co
         s["sd_model_hash"] = sh.sd_model.sd_checkpoint_info.hash
         s["deforum_git_commit_id"] = get_deforum_version()
         json.dump(s, f, ensure_ascii=False, indent=4)
+    ownership = getattr(root, "output_ownership", None)
+    if ownership is not None and not full_out_file_path and not existed_before:
+        ownership.record_file(settings_filename)  # proven written by this job (see output_lifecycle.py)
 
 # In gradio gui settings save/ load funcs:
 def save_settings(*args, **kwargs):

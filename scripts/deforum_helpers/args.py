@@ -14,6 +14,7 @@
 
 # Contact the authors: https://deforum.github.io/
 
+from .output_lifecycle import claim_output_dir
 import json
 import os
 import pathlib
@@ -1558,11 +1559,14 @@ def process_args(args_dict_main, run_id):
     args.outdir = os.path.join(output_root, str(args.batch_name))
     args.outdir = os.path.join(os.getcwd(), args.outdir)
     args.outdir = os.path.realpath(args.outdir)
-    os.makedirs(args.outdir, exist_ok=True)
 
     default_img = Image.open(os.path.join(pathlib.Path(__file__).parent.absolute(), '114763196.jpg'))
     assert default_img is not None
     default_img = default_img.resize((args.W, args.H))
     root.default_img = default_img
+
+    # Last step that can fail: from here on the job owns (or protects) the folder, see output_lifecycle.py.
+    root.output_ownership = claim_output_dir(args.outdir, resume=bool(getattr(anim_args, 'resume_from_timestring', False)),
+                                             output_root=os.path.join(os.getcwd(), output_root))
 
     return args_loaded_ok, root, args, anim_args, video_args, parseq_args, loop_args, controlnet_args, freeu_args, kohya_hrfix_args, wan_args

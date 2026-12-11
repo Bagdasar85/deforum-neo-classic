@@ -356,6 +356,25 @@ def build_report(status, timing, writer_stats=None, frames=None, fps=None, video
                             conditioning_cache=conditioning_cache, **timings)
 
 
+def api_failure_message(error, limit=400):
+    """Bounded single-line reason for the headless/API job status (no traceback, settings, prompts or full paths)."""
+    if error is None:
+        return "Generation error."
+    if type(error).__name__ == "ScheduleError" and hasattr(error, "parameter"):
+        parts = [f"Invalid schedule: {error.label}"]
+        if getattr(error, "keyframe", None) is not None:
+            parts.append(f"keyframe {error.keyframe}")
+        if getattr(error, "expression", None) is not None:
+            parts.append(f"entry '{str(error.expression)[:120]}'")
+        parts.append(f"parameter ID {error.parameter}")
+        text = ", ".join(parts)
+        cause = getattr(error, "original_error", None)
+        if cause is not None:
+            text += f" ({str(cause)[:120]})"
+        return short_note(text, limit)
+    return "Generation error: " + short_note(f"{type(error).__name__}: {error}", limit - 18)
+
+
 def failure_report(note, timing=None, writer_stats=None, frames=None, async_writer=None, conditioning_cache=None, error=None):
     """Report for a job that failed. The note is a short reason (no traceback); details stay in the console."""
     note = "Error: " + str(note)  # "Error" keeps the legacy failure check in ui_elements.generate_wan_video working
