@@ -19,9 +19,9 @@ import gradio as gr
 from .gradio_funcs import handle_change_functions
 from .args import DeforumArgs, DeforumAnimArgs, ParseqArgs, DeforumOutputArgs, RootArgs, LoopArgs, FreeUArgs, KohyaHRFixArgs, WanArgs
 from .deforum_controlnet import setup_controlnet_ui
-from .ui_overview import build_overview_tab, get_identity_html
+from .ui_overview import build_overview_tab, get_identity_html, CANONICAL_OVERVIEW_FIELDS
 from .ui_icons import TAB_ICONS, tab_icon_style
-from .ui_elements import (get_tab_run, get_tab_keyframes, get_tab_prompts, get_tab_init,
+from .ui_elements import (get_tab_keyframes, get_tab_prompts, get_tab_init,
                           get_tab_output)
 
 def set_arg_lists():
@@ -142,11 +142,11 @@ def setup_deforum_left_side_ui():
     gr.HTML(tab_icon_style(TAB_ICONS), elem_id='deforum_tab_icon_style', elem_classes=['neo-style-holder'])
     with gr.Blocks():
         with gr.Tabs(elem_id='deforum_main_tabs'):
-            # Overview tab (first/default). Its components are UI mirrors only; they are wired to the canonical
-            # components in ui_right and are deliberately NOT part of get_component_names().
+            # Overview tab (first/default). It owns the canonical base parameters (sampler, scheduler, steps, W, H,
+            # seed, batch_name and the Batch/Resume/Extras controls); animation_mode, max_frames, fps and
+            # diffusion_cadence are only mirrors of the Keyframes/Output components (see ui_overview).
             overview = build_overview_tab(d, da, dv)
             # Get main tab contents:
-            tab_run_params = get_tab_run(d, da)  # Run tab
             tab_keyframes_params = get_tab_keyframes(d, da, dloopArgs)  # Keyframes tab
             tab_prompts_params = get_tab_prompts(da)  # Prompts tab
             tab_init_params = get_tab_init(d, da, dp)  # Init tab
@@ -156,7 +156,9 @@ def setup_deforum_left_side_ui():
             from .ui_elements import get_tab_advanced
             tab_advanced_params = get_tab_advanced(d, da, dp, dw, dfu, dku)  # Advanced tab
             # add returned gradio elements from main tabs to locals()
-            for key, value in {**tab_run_params, **tab_keyframes_params, **tab_prompts_params, **tab_init_params, **controlnet_dict, **tab_output_params, **tab_advanced_params}.items():
+            for key in CANONICAL_OVERVIEW_FIELDS:
+                locals()[key] = overview[key]
+            for key, value in {**tab_keyframes_params, **tab_prompts_params, **tab_init_params, **controlnet_dict, **tab_output_params, **tab_advanced_params}.items():
                 locals()[key] = value
 
     # Gradio's Change functions - hiding and renaming elements based on other elements

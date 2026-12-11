@@ -783,9 +783,77 @@ def test_unknown_failure_details_are_escaped():
 
 
 def test_compact_navigation_and_show_info_default(ui_facts):
-    assert ui_facts["main_tabs"] == ["Overview", "Run", "Keyframes", "Prompts", "Init", "ControlNet", "Output", "Advanced"]
+    assert ui_facts["main_tabs"] == ["Overview", "Keyframes", "Prompts", "Init", "ControlNet", "Output", "Advanced"]
     assert ui_facts["advanced_tabs"] == ["FreeU", "Kohya HR Fix", "Hybrid Video", "Distribution", "Wan Video", "Camera Shakify", "Parseq"]
     assert ui_facts["show_info_default"] is False
     assert ui_facts["show_info_excluded_from_ui_defaults"] is True
     defaults = json.loads((REPO / "scripts" / "default_settings.txt").read_text(encoding="utf-8"))
     assert defaults["show_info_on_ui"] is False
+
+
+# --------------------------------------------------------------------------- OVERVIEW-CONSOLIDATION-001
+
+def test_run_tab_removed_and_overview_layout(ui_facts):
+    assert "Run" not in ui_facts["main_tabs"]
+    assert ui_facts["overview_child_ids"][-3:] == ["deforum_overview_field_icon_style", "deforum_overview_extras", "deforum_overview_performance"]
+    assert ui_facts["extras_label"] == "Batch, Resume & Extras" and ui_facts["extras_open"] is False
+    assert ui_facts["seed_batch_same_row"] is True
+    assert ui_facts["seed_group_children"] == ["deforum_overview_seed", "deforum_overview_seed_random"]
+    assert ui_facts["batch_group_children"] == ["deforum_overview_batch_name", "deforum_overview_append_timestring"]
+
+
+def test_canonical_base_parameters_have_exactly_one_component(ui_facts):
+    counts = ui_facts["label_counts"]
+    for label in ("Sampler", "Scheduler", "Steps", "Width", "Height", "Seed", "Batch name", "Restore faces", "Tiling"):
+        assert counts[label] == 1, label
+    for label in ("Animation mode", "Max frames", "FPS", "Cadence"):  # canonical + Overview mirror
+        assert counts[label] == 2, label
+    assert ui_facts["overview_fields"] == ["animation_mode", "max_frames", "fps", "diffusion_cadence"]
+    assert all(ui_facts["canonical_overview_in_generate"].values())
+    assert ui_facts["duplicate_elem_ids"] == []
+
+
+def test_generate_and_load_wiring_after_consolidation(ui_facts):
+    assert ui_facts["generate_input_count"] == [ui_facts["component_names_count"] + 2]
+    assert ui_facts["generate_output_count"] == [4]
+    # settings components + 4 mirrors + error dialog (the 6 former Run duplicates no longer fan out)
+    assert ui_facts["load_all_outputs"] == [ui_facts["settings_names_count"] + 4 + 1]
+    assert ui_facts["load_all_io_counts"][0][1] == ui_facts["load_all_outputs"][0]
+    assert ui_facts["handler_arity_ok"] == {"load_all": True, "paste": True, "load_video": True}
+    assert ui_facts["failed_load_untouched"] and ui_facts["failed_load_error_shown"] and ui_facts["failed_load_len"]
+
+
+def test_mirror_sync_only_covers_four_mirrors(ui_facts):
+    overview_inputs = [e for e in ui_facts["input_event_targets"] if e.startswith("deforum_overview_")]
+    assert overview_inputs == ["deforum_overview_animation_mode", "deforum_overview_async_png", "deforum_overview_conditioning_cache",
+                               "deforum_overview_diffusion_cadence", "deforum_overview_fps", "deforum_overview_max_frames"]
+    assert ui_facts["updates_from"] == [[1, True], [None, False], [24, True], [5, True]]
+    assert ui_facts["updates_from_mismatch_len"] == 4
+
+
+def test_random_seed_and_append_timestring(ui_facts):
+    assert ui_facts["random_outputs"] == [["deforum_overview_seed"]] and ui_facts["random_inputs"] == [0]
+    assert ui_facts["random_value"] == [-1]
+    assert ui_facts["append_io"] == [[["deforum_overview_batch_name"], ["deforum_overview_batch_name"]]]
+    assert ui_facts["append_results"] == ["MyAnimation_{timestring}", "MyAnimation_{timestring}", "_{timestring}", "_{timestring}",
+                                          "a_{timestring}_x_{timestring}"]
+    src = (REPO / "scripts" / "deforum_helpers" / "ui_overview.py").read_text(encoding="utf-8")
+    assert 'tooltip="Random seed (-1)"' in src and 'tooltip="Append timestring"' in src
+    from scripts.deforum_helpers import ui_icons
+    assert ui_icons.FIELD_BUTTON_ICONS == {"deforum_overview_seed_random": "dice-5", "deforum_overview_append_timestring": "calendar-clock"}
+    assert all(n in ui_icons.icon_names() for n in ui_icons.FIELD_BUTTON_ICONS.values())
+    assert "dice-5" in (REPO / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+
+
+def test_eta_schedules_live_in_keyframes_sampler_with_conditional_visibility(ui_facts):
+    for name, path in ui_facts["eta_paths"].items():
+        assert path[3:6] == ["Keyframes", "tabs", "Sampler"], name
+    assert ui_facts["sampler_change_outputs"] == ["enable_ddim_eta_scheduling", "enable_ancestral_eta_scheduling"]
+    assert ui_facts["eta_handlers"]["ddim"] == [["ddim_eta_schedule"]]
+    assert ui_facts["eta_handlers"]["anc"] == [["ancestral_eta_schedule"]]
+    for name, path in ui_facts["extras_paths"].items():
+        assert "Batch, Resume & Extras" in path, name
+
+
+def test_version_is_1_026():
+    assert (REPO / "VERSION").read_text(encoding="utf-8").strip() == "1.026"

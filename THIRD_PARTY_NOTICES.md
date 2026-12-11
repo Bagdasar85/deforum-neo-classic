@@ -4,7 +4,7 @@
 
 - Source: https://github.com/lucide-icons/lucide, package `lucide-static` **1.89.0** (npm tarball, icon SVGs unmodified; only the inner `<path>/<rect>/<circle>` markup is embedded).
 - Used in: `scripts/deforum_helpers/ui_icons.py` (embedded locally; no CDN or runtime download).
-- Icons used: zap, sliders-horizontal, dices, move, waves, layers, focus, box, maximize-2, film, refresh-cw, x, clipboard-copy, clipboard-check, clipboard-x, folder-open, image, paintbrush, ruler, save, archive.
+- Icons used: zap, sliders-horizontal, dices, move, waves, layers, focus, box, maximize-2, film, refresh-cw, x, clipboard-copy, clipboard-check, clipboard-x, folder-open, image, paintbrush, ruler, save, archive, dice-5, calendar-clock.
 - License: ISC. The icon `move` is derived from Feather (MIT); its notice follows.
 
 ```

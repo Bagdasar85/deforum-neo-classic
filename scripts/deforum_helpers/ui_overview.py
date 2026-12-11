@@ -14,12 +14,15 @@
 
 # Contact the authors: https://deforum.github.io/
 
-"""Overview tab (NEO-CLASSIC-OVERVIEW-UI-001).
+"""Overview tab (NEO-CLASSIC-OVERVIEW-UI-001, consolidated with the former Run tab in OVERVIEW-CONSOLIDATION-001).
 
-The Overview tab is a UI layer over the existing Deforum components. Every quick field here is a *mirror* of a
-canonical component created by the existing tab builders; the canonical components stay the only ones consumed by
-Generate / Save Settings / Load Settings. Mirrors are therefore never part of get_component_names() and are kept in
-sync only through user-input (``.input``) callbacks plus explicit fan-out from the loaders.
+The Overview tab owns the canonical components of the base parameters (CANONICAL_OVERVIEW_FIELDS): sampler, scheduler,
+steps, W, H, seed, batch_name and the Batch / Resume / Extras controls. They are consumed directly by Generate / Save
+Settings / Load Settings and need no synchronization.
+
+Animation mode, Max frames, Cadence and FPS remain *mirrors* (OVERVIEW_FIELDS) of the canonical components of the
+Keyframes and Output tabs. Mirrors are never part of get_component_names() and are kept in sync only through user-input
+(``.input``) callbacks plus explicit fan-out from the loaders.
 """
 
 import gradio as gr
@@ -27,10 +30,18 @@ import gradio as gr
 from .general_utils import get_app_version, get_deforum_version
 from .async_png_options import ASYNC_PNG_OPTION_KEY, get_async_png_option
 from .conditioning_cache import OPTION_KEY as COND_CACHE_OPTION_KEY, get_conditioning_cache_option
+from .ui_icons import FIELD_BUTTON_ICONS, button_icon_style
 
-# Canonical component name -> mirrored in Overview. Order is the order of the Overview output lists.
-OVERVIEW_FIELDS = ('W', 'H', 'animation_mode', 'max_frames', 'fps', 'diffusion_cadence',
-                   'sampler', 'scheduler', 'steps', 'seed')
+# Canonical components created (and owned) by the Overview tab; ui_left injects them under these names.
+CANONICAL_OVERVIEW_FIELDS = ('sampler', 'scheduler', 'steps', 'W', 'H', 'seed', 'batch_name',
+                             'restore_faces', 'tiling', 'motion_preview_mode',
+                             'override_settings_with_file', 'custom_settings_file',
+                             'resume_from_timestring', 'resume_timestring')
+
+# Canonical component name (Keyframes / Output) -> mirrored in Overview. Order is the order of the Overview output lists.
+OVERVIEW_FIELDS = ('animation_mode', 'max_frames', 'fps', 'diffusion_cadence')
+
+TIMESTRING_SUFFIX = '_{timestring}'
 
 
 SCHEDULE_NOTE = (
@@ -88,17 +99,30 @@ def normalize_fps_input(value, canonical_value):
     return fps_to_number(canonical_value) if v is None else v
 
 
+def append_timestring(batch_name):
+    """Appends the literal ``_{timestring}`` placeholder (resolved by the engine at generation time) to the Batch name.
+    Idempotent: an exact existing suffix is not duplicated; the rest of the name is never touched."""
+    name = '' if batch_name is None else str(batch_name)
+    return name if name.endswith(TIMESTRING_SUFFIX) else name + TIMESTRING_SUFFIX
+
+
+def random_seed():
+    """Seed = -1 (the engine picks a random seed at generation time); no number is generated here."""
+    return -1
+
+
 def _mirror_def(defs, name, **overrides):
     return dict(defs[name], elem_id=f'deforum_overview_{name}', **overrides)
 
 
 def build_overview_tab(d, da, dv):
-    """Builds the first tab. Mirrors are created from the same argument definitions as the canonical components
-    (which are created later by the other tab builders), so label/range/choices/default always match."""
-    from .ui_elements import create_gr_elem
+    """Builds the first tab. Base parameters are the canonical components; animation_mode / max_frames / fps /
+    diffusion_cadence are mirrors created from the same argument definitions as their canonical components (created
+    later by the Keyframes / Output builders), so label/range/choices/default always match."""
+    from .ui_elements import create_gr_elem, create_row
     defs = {'W': d.W, 'H': d.H, 'animation_mode': da.animation_mode, 'max_frames': da.max_frames, 'fps': dv.fps,
             'diffusion_cadence': da.diffusion_cadence, 'sampler': d.sampler, 'scheduler': d.scheduler,
-            'steps': d.steps, 'seed': d.seed}
+            'steps': d.steps, 'seed': d.seed, 'batch_name': d.batch_name}
     cell = dict(scale=1, min_width=0, elem_classes=['neo-cell'])
     # FPS is an integer input here (the canonical Output-tab slider is unchanged); same look as Max frames.
     fps_def = dict(defs['fps'], type='number', precision=0, minimum=FPS_MIN, maximum=FPS_MAX)
@@ -107,31 +131,59 @@ def build_overview_tab(d, da, dv):
     # Compact helper texts (Overview only) so a long description cannot change the row geometry.
     cadence_def = dict(defs['diffusion_cadence'], info="Frames between diffused frames")
     steps_def = dict(defs['steps'], info="Sampling steps per frame")
+    batch_def = dict(defs['batch_name'], info="Supports {timestring}, {seed}, {w}, {h}, {prompts}")
     spec = {'sampler': defs['sampler'], 'scheduler': defs['scheduler'], 'W': defs['W'], 'H': defs['H'],
-            'max_frames': defs['max_frames'], 'fps': fps_def, 'diffusion_cadence': cadence_def, 'steps': steps_def}
-    def mirror(name, extra=()):
+            'max_frames': defs['max_frames'], 'fps': fps_def, 'diffusion_cadence': cadence_def, 'steps': steps_def,
+            'batch_name': batch_def}
+    def field(name, extra=()):
         return create_gr_elem(_mirror_def(spec, name, **dict(cell, elem_classes=cell['elem_classes'] + list(extra))))
     ov = {}
     with gr.TabItem("Overview", elem_id='deforum_overview_tab', elem_classes=['neo-overview']):
         gr.HTML("<small>" + SCHEDULE_NOTE + "</small>", elem_classes=['neo-note'])
         with gr.Row(variant='compact', elem_classes=['neo-row']):
-            ov['sampler'] = mirror('sampler')
-            ov['scheduler'] = mirror('scheduler')
+            ov['sampler'] = field('sampler')
+            ov['scheduler'] = field('scheduler')
         with gr.Row(variant='compact', elem_classes=['neo-row']):
-            ov['W'] = mirror('W')
-            ov['H'] = mirror('H')
+            ov['W'] = field('W')
+            ov['H'] = field('H')
         with gr.Row(variant='compact', elem_classes=['neo-row', 'neo-row-full']):
             ov['animation_mode'] = create_gr_elem(_mirror_def(defs, 'animation_mode', scale=1, min_width=0, elem_classes=['neo-cell']))
         with gr.Row(variant='compact', elem_classes=['neo-row']):
-            ov['max_frames'] = mirror('max_frames')
-            ov['fps'] = mirror('fps')
+            ov['max_frames'] = field('max_frames')
+            ov['fps'] = field('fps')
         with gr.Row(variant='compact', elem_classes=['neo-row', 'neo-row-pair']):
-            ov['diffusion_cadence'] = mirror('diffusion_cadence', ['neo-slider'])
-            ov['steps'] = mirror('steps', ['neo-slider'])
-        with gr.Row(variant='compact', elem_classes=['neo-row', 'neo-row-seed']):
-            ov['seed'] = create_gr_elem(_mirror_def(defs, 'seed', info=None, scale=1, min_width=0, elem_classes=['neo-cell', 'neo-seed-field']))
-            ov['seed_random_btn'] = gr.Button('Random (-1)', elem_id='deforum_overview_seed_random',
-                                              elem_classes=['neo-btn', 'neo-btn-compact'], scale=0, min_width=0)
+            ov['diffusion_cadence'] = field('diffusion_cadence', ['neo-slider'])
+            ov['steps'] = field('steps', ['neo-slider'])
+        # Seed [Random] | Batch name [Timestring]: two groups, roughly 40/60 (see style.css .neo-seedbatch-*).
+        with gr.Row(variant='compact', elem_classes=['neo-row', 'neo-row-seedbatch']):
+            with gr.Row(variant='compact', elem_classes=['neo-seedbatch-group', 'neo-seedbatch-seed']):
+                ov['seed'] = create_gr_elem(_mirror_def(defs, 'seed', info=None, scale=1, min_width=0, elem_classes=['neo-cell', 'neo-seed-field']))
+                ov['seed_random_btn'] = gr.Button('Random seed', elem_id='deforum_overview_seed_random',
+                                                  elem_classes=['neo-icon-field-btn'], scale=0, min_width=0,
+                                                  tooltip="Random seed (-1)")
+            with gr.Row(variant='compact', elem_classes=['neo-seedbatch-group', 'neo-seedbatch-batch']):
+                ov['batch_name'] = field('batch_name')
+                ov['append_timestring_btn'] = gr.Button('Append timestring', elem_id='deforum_overview_append_timestring',
+                                                        elem_classes=['neo-icon-field-btn'], scale=0, min_width=0,
+                                                        tooltip="Append timestring")
+        gr.HTML(button_icon_style(FIELD_BUTTON_ICONS), elem_id='deforum_overview_field_icon_style', elem_classes=['neo-style-holder'])
+        # Former Run-tab extras (canonical components, unchanged arguments/behaviour); collapsed by default.
+        with gr.Accordion("Batch, Resume & Extras", open=False, elem_id='deforum_overview_extras', elem_classes=['neo-panel']):
+            with gr.Row(variant='compact'):
+                ov['restore_faces'] = create_gr_elem(d.restore_faces)
+                ov['tiling'] = create_gr_elem(d.tiling)
+            ov['motion_preview_mode'] = create_row(d.motion_preview_mode)
+            with gr.Tabs():
+                with gr.Tab('Batch Mode/ run from setting files'):
+                    with gr.Row():
+                        ov['override_settings_with_file'] = gr.Checkbox(label="Enable batch mode", value=False, interactive=True,
+                                                                        elem_id='override_settings',
+                                                                        info="run from a list of setting .txt files. Upload them to the box on the right (visible when enabled)")
+                        ov['custom_settings_file'] = gr.File(label="Setting files", interactive=True, file_count="multiple",
+                                                             file_types=[".txt"], elem_id="custom_setting_file", visible=False)
+                with gr.Tab('Resume Animation'):
+                    ov['resume_from_timestring'], ov['resume_timestring'] = create_row(
+                        da, 'resume_from_timestring', 'resume_timestring')
         with gr.Accordion("Performance (experimental)", open=True, elem_id='deforum_overview_performance',
                           elem_classes=['neo-panel']):
             ov['async_png'] = gr.Checkbox(label="Asynchronous PNG Writing", value=_get_async_png_option(), interactive=True,
@@ -221,7 +273,9 @@ def overview_updates_from(result, names):
 # ---- Wiring ----------------------------------------------------------------------------------------------------------
 
 def wire_overview_sync(ov, canonical):
-    """Overview <-> canonical bidirectional sync via user-input events only, plus Seed random and the Async PNG option."""
+    """Mirror <-> canonical bidirectional sync (animation_mode, max_frames, fps, diffusion_cadence) via user-input events
+    only, plus Seed random, Append timestring and the Performance options. The base parameters need no sync: the
+    Overview components are the canonical ones."""
     for name in OVERVIEW_FIELDS:
         if name == 'fps':
             continue  # numeric Overview input <-> canonical slider: dedicated conversions below
@@ -237,7 +291,8 @@ def wire_overview_sync(ov, canonical):
     ov['fps'].submit(fn=normalize_fps_input, inputs=[ov['fps'], canonical['fps']], outputs=ov['fps'], show_progress='hidden')
     canonical['fps'].input(fn=fps_to_number_update, inputs=canonical['fps'], outputs=ov['fps'], show_progress='hidden')
 
-    ov['seed_random_btn'].click(fn=lambda: (-1, -1), inputs=[], outputs=[ov['seed'], canonical['seed']], show_progress='hidden')
+    ov['seed_random_btn'].click(fn=random_seed, inputs=[], outputs=ov['seed'], show_progress='hidden')
+    ov['append_timestring_btn'].click(fn=append_timestring, inputs=ov['batch_name'], outputs=ov['batch_name'], show_progress='hidden')
 
     ov['async_png'].input(fn=set_async_png_option, inputs=ov['async_png'], outputs=ov['async_png'], show_progress='hidden')
     ov['conditioning_cache'].input(fn=set_conditioning_cache_option, inputs=ov['conditioning_cache'],
@@ -245,7 +300,8 @@ def wire_overview_sync(ov, canonical):
 
 
 def sync_initial_values(ov, canonical):
-    """After the initial settings load wrote canonical ``.value`` directly, refresh the mirrors' initial values."""
+    """After the initial settings load wrote canonical ``.value`` directly, refresh the mirrors' initial values.
+    (The Overview-owned canonical components were written directly and need nothing.)"""
     for name in OVERVIEW_FIELDS:
         ov[name].value = fps_to_number(canonical[name].value) if name == 'fps' else canonical[name].value
     ov['async_png'].value = _get_async_png_option()

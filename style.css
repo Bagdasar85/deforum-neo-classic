@@ -412,10 +412,65 @@ Contact the authors: https://deforum.github.io/
 	box-sizing: border-box;
 }
 #tab_deforum_interface .neo-row-full > .neo-cell { flex-basis: 100% !important; }
-#tab_deforum_interface .neo-row-seed,
 #tab_deforum_interface .neo-row-settings { align-items: flex-end; }
-#tab_deforum_interface .neo-row-seed > .neo-cell { flex: 1 1 160px !important; }
 #tab_deforum_interface .neo-row-settings > .neo-cell { flex: 1 1 200px !important; }
+
+/* Overview: Seed [dice] | Batch name [calendar-clock]; two groups at about 40/60, buttons square and bottom-aligned */
+#tab_deforum_interface .neo-row-seedbatch { align-items: flex-end; flex-wrap: nowrap !important; }
+#tab_deforum_interface .neo-row-seedbatch > .neo-seedbatch-group {
+	display: flex !important;
+	flex-wrap: nowrap !important;
+	align-items: flex-end;
+	gap: var(--neo-space-2) !important;
+	min-width: 0 !important;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	box-shadow: none;
+}
+#tab_deforum_interface .neo-row-seedbatch > .neo-seedbatch-seed { flex: 2 1 0 !important; }
+#tab_deforum_interface .neo-row-seedbatch > .neo-seedbatch-batch { flex: 3 1 0 !important; }
+#tab_deforum_interface .neo-seedbatch-group > .neo-cell { flex: 1 1 0 !important; min-width: 0 !important; box-sizing: border-box; }
+#tab_deforum_interface .neo-icon-field-btn {
+	flex: 0 0 auto !important;
+	width: var(--neo-control-h) !important;
+	min-width: var(--neo-control-h) !important;
+	max-width: var(--neo-control-h) !important;
+	height: var(--neo-control-h) !important;
+	min-height: var(--neo-control-h) !important;
+	max-height: var(--neo-control-h) !important;
+	margin: 0;
+	padding: 0 !important;
+	box-sizing: border-box;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	overflow: hidden;
+	font-size: 0 !important;
+	line-height: 0;
+	color: var(--neo-text);
+	background: var(--neo-bg-raised);
+	border: 1px solid var(--neo-border);
+	border-radius: var(--neo-radius-control);
+	cursor: pointer;
+	transition: background-color .12s ease, border-color .12s ease, color .12s ease;
+}
+#tab_deforum_interface .neo-icon-field-btn::before {
+	content: "";
+	display: block;
+	flex: 0 0 auto;
+	width: 18px;
+	height: 18px;
+	background-color: currentColor;
+	-webkit-mask-repeat: no-repeat;
+	mask-repeat: no-repeat;
+	-webkit-mask-position: center;
+	mask-position: center;
+	-webkit-mask-size: contain;
+	mask-size: contain;
+}
+#tab_deforum_interface .neo-icon-field-btn:hover { background: var(--neo-bg-hover, var(--neo-bg-raised)); border-color: var(--neo-border-strong, var(--neo-border)); }
 
 /* Control geometry: one height and one corner rule for text-like inputs and buttons */
 #tab_deforum_interface .neo-cell input[type="text"],
@@ -626,7 +681,8 @@ Contact the authors: https://deforum.github.io/
 
 @media (max-width: 720px) {
 	#tab_deforum_interface .neo-row > .neo-cell { flex-basis: 100% !important; }
-	#tab_deforum_interface .neo-row-seed > .neo-cell { flex-basis: 140px !important; }
+	#tab_deforum_interface .neo-row-seedbatch { flex-wrap: wrap !important; }
+	#tab_deforum_interface .neo-row-seedbatch > .neo-seedbatch-group { flex: 1 1 100% !important; }
 }
 
 

@@ -185,14 +185,14 @@ def generate_inner(args, keys, anim_args, loop_args, controlnet_args, freeu_args
         if sampler_name in available_samplers.keys():
             p.sampler_name = available_samplers[sampler_name]
         else:
-            raise RuntimeError(f"Sampler name '{sampler_name}' is invalid. Please check the available sampler list in the 'Run' tab")
+            raise RuntimeError(f"Sampler name '{sampler_name}' is invalid. Please check the available sampler list in the 'Overview' tab")
 
     available_schedulers = get_schedulers_list()
     if scheduler_name is not None:
         if scheduler_name in available_schedulers.keys():
             p.scheduler_name = available_schedulers[scheduler_name]
         else:
-            raise RuntimeError(f"Scheduler name '{scheduler_name}' is invalid. Please check the available scheduler list in the 'Run' tab")
+            raise RuntimeError(f"Scheduler name '{scheduler_name}' is invalid. Please check the available scheduler list in the 'Overview' tab")
 
     if args.checkpoint is not None:
         info = sd_models.get_closet_checkpoint_match(args.checkpoint)

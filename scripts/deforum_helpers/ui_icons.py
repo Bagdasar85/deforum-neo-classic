@@ -77,6 +77,12 @@ _ICONS = {
     "save": (
         '<path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/>'
     ),
+    "dice-5": (
+        '<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><path d="M16 8h.01"/><path d="M8 8h.01"/><path d="M8 16h.01"/><path d="M16 16h.01"/><path d="M12 12h.01"/>'
+    ),
+    "calendar-clock": (
+        '<path d="M16 2v3"/><path d="M17 15.5v1.7l1 .625"/><path d="M21 8.936V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.935"/><path d="M3 9h9.873"/><path d="M8 2v3"/><circle cx="17" cy="17" r="5"/>'
+    ),
     "archive": (
         '<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>'
     ),
@@ -154,6 +160,12 @@ RESULT_TOOL_ICONS = {
     "deforum_send_to_inpaint": "paintbrush",
     "deforum_send_to_extras": "ruler",
 }
+# Icon-only field buttons on the Overview tab (keys are button elem_ids).
+FIELD_BUTTON_ICONS = {
+    "deforum_overview_seed_random": "dice-5",
+    "deforum_overview_append_timestring": "calendar-clock",
+}
+
 # Temporary Copy report feedback: javascript sets data-neo-flash on the button, only the icon mask changes (size never does).
 COPY_FLASH_ICONS = {"ok": "clipboard-check", "fail": "clipboard-x", "empty": "clipboard-x"}
 

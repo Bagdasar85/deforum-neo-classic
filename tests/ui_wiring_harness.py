@@ -83,6 +83,17 @@ def fake_output_panel(id_part, folder):  # same container shape as Forge's creat
     return SimpleNamespace(gallery=gallery, generation_info=gen_info, html_log=html_log)
 
 
+_orig_setup = ur.setup_deforum_left_side_ui
+ur_components = {}
+
+
+def _capture_setup():
+    out = _orig_setup()
+    ur_components.update(out)
+    return out
+
+
+ur.setup_deforum_left_side_ui = _capture_setup
 ur.create_output_panel = fake_output_panel
 ur.wrap_gradio_call = lambda f: f
 ur.wrap_gradio_gpu_call = lambda f, extra_outputs=None: f
@@ -149,6 +160,86 @@ try:
     for key, eid in (("main_tabs", "deforum_main_tabs"), ("advanced_tabs", "deforum_advanced_tabs")):
         node = find(cfg["layout"], by_elem[eid][0])
         result[key] = [comps[c["id"]]["props"].get("label") for c in node.get("children", [])]
+    # ---- OVERVIEW-CONSOLIDATION-001 facts -------------------------------------------------------------------------
+    from scripts.deforum_helpers.args import get_component_names, get_settings_component_names
+    from scripts.deforum_helpers import ui_overview as uo
+    def label_count(label):
+        return sum(1 for c in cfg["components"] if c["props"].get("label") == label and c["type"] != "tabitem")
+    result["label_counts"] = {l: label_count(l) for l in ("Sampler", "Scheduler", "Steps", "Width", "Height", "Seed", "Batch name",
+                                                           "Restore faces", "Tiling", "Animation mode", "Max frames", "FPS", "Cadence")}
+    result["generate_input_count"] = [len(d["inputs"]) for d in gen]
+    result["component_names_count"] = len(get_component_names())
+    result["settings_names_count"] = len(get_settings_component_names())
+    result["overview_fields"] = list(uo.OVERVIEW_FIELDS)
+    result["load_all_outputs"] = [len(d["outputs"]) for d in deps_for("deforum_load_settings_btn")]
+    result["canonical_overview_in_generate"] = {}
+    for name in uo.CANONICAL_OVERVIEW_FIELDS:
+        comp = ur_components[name]
+        result["canonical_overview_in_generate"][name] = comp._id in gen[0]["inputs"] and comp._id in comps
+    def path_labels(cid):
+        out = []
+        def walk(node, trail):
+            if node["id"] == cid:
+                out.append(trail)
+                return True
+            for ch in node.get("children", []):
+                p = comps.get(node["id"])
+                if walk(ch, trail + ([p["props"].get("label") or p["props"].get("elem_id") or p["type"]] if p else [])):
+                    return True
+            return False
+        walk(cfg["layout"], [])
+        return out[0] if out else None
+    result["eta_paths"] = {n: path_labels(ur_components[n]._id) for n in ("enable_ddim_eta_scheduling", "ddim_eta_schedule", "enable_ancestral_eta_scheduling", "ancestral_eta_schedule")}
+    result["extras_paths"] = {n: path_labels(ur_components[n]._id) for n in ("restore_faces", "tiling", "motion_preview_mode", "override_settings_with_file", "custom_settings_file", "resume_from_timestring", "resume_timestring")}
+    ov_node = find(cfg["layout"], by_elem["deforum_overview_tab"][0])
+    result["overview_child_ids"] = [comps[c["id"]]["props"].get("elem_id") or comps[c["id"]]["props"].get("label") or comps[c["id"]]["type"] for c in ov_node.get("children", [])]
+    extras_comp = comps[by_elem["deforum_overview_extras"][0]]
+    result["extras_open"] = extras_comp["props"].get("open")
+    result["extras_label"] = extras_comp["props"].get("label")
+    seed_row = None
+    def find_parent(node, cid):
+        for ch in node.get("children", []):
+            if ch["id"] == cid:
+                return node
+            r = find_parent(ch, cid)
+            if r:
+                return r
+    seed_group = find_parent(cfg["layout"], by_elem["deforum_overview_seed"][0])
+    batch_group = find_parent(cfg["layout"], by_elem["deforum_overview_batch_name"][0])
+    result["seed_batch_same_row"] = find_parent(cfg["layout"], seed_group["id"])["id"] == find_parent(cfg["layout"], batch_group["id"])["id"]
+    result["seed_group_children"] = [comps[c["id"]]["props"].get("elem_id") for c in seed_group["children"]]
+    result["batch_group_children"] = [comps[c["id"]]["props"].get("elem_id") for c in batch_group["children"]]
+    # Mirror sync: only the four mirrored fields have .input callbacks on the Overview side.
+    result["input_event_targets"] = sorted({comps[t[0]]["props"].get("elem_id") or "" for d in cfg["dependencies"] for t in d["targets"] if t[1] == "input"})
+    rnd = deps_for("deforum_overview_seed_random")
+    result["random_outputs"] = [[comps[o]["props"].get("elem_id") for o in d["outputs"]] for d in rnd]
+    result["random_inputs"] = [len(d["inputs"]) for d in rnd]
+    result["random_value"] = [interface.fns[d["id"]].fn() for d in rnd]
+    app = deps_for("deforum_overview_append_timestring")
+    result["append_io"] = [[[comps[i]["props"].get("elem_id") for i in d["inputs"]], [comps[o]["props"].get("elem_id") for o in d["outputs"]]] for d in app]
+    fn = interface.fns[app[0]["id"]].fn
+    result["append_results"] = [fn("MyAnimation"), fn("MyAnimation_{timestring}"), fn(""), fn(None), fn("a_{timestring}_x")]
+    result["random_btn_tooltips"] = [comps[by_elem[e][0]]["props"].get("webui_tooltip") for e in ("deforum_overview_seed_random", "deforum_overview_append_timestring")]
+    # ETA visibility handlers keep following the base Sampler / their enable checkbox.
+    def targets_of(name, event="change"):
+        cid = ur_components[name]._id
+        return [d for d in cfg["dependencies"] if any(t[0] == cid and t[1] == event for t in d["targets"])]
+    ids_by_comp = {c._id: n for n, c in ur_components.items() if hasattr(c, "_id")}
+    result["eta_handlers"] = {n: sorted(sorted(ids_by_comp.get(o, str(o)) for o in d["outputs"]) for d in targets_of(src)) for n, src in
+                              (("sampler", "sampler"), ("ddim", "enable_ddim_eta_scheduling"), ("anc", "enable_ancestral_eta_scheduling"))}
+    sampler_outs = [ids_by_comp.get(o) for d in targets_of("sampler") for o in d["outputs"]]
+    result["sampler_change_outputs"] = sampler_outs
+    # Failed load leaves every output untouched (gr.update() without a value) and reports the error dialog.
+    bad = deps_for("deforum_load_settings_btn")[0]
+    bad_args = [interface.blocks[i].value for i in bad["inputs"]]
+    bad_args[0] = os.path.join(ROOT, "definitely", "missing", "settings.txt")
+    bad_out = list(interface.fns[bad["id"]].fn(*bad_args))
+    result["failed_load_untouched"] = all(isinstance(o, dict) and "value" not in o for o in bad_out[:-1])
+    result["failed_load_error_shown"] = bool(bad_out[-1]) and isinstance(bad_out[-1], str)
+    result["failed_load_len"] = len(bad_out) == len(bad["outputs"])
+    ups = uo.overview_updates_from([1, 24.0, "x", 5], ["animation_mode", "fps", "sampler", "diffusion_cadence"])
+    result["updates_from"] = [[u.get("value") if isinstance(u, dict) else u, isinstance(u, dict) and "value" in u] for u in ups]
+    result["updates_from_mismatch_len"] = len(uo.overview_updates_from([1], ["a", "b"]))
     row_node = find(cfg["layout"], row)
     result["toolbar_children"] = [comps[c["id"]]["props"].get("elem_id") for c in row_node.get("children", [])]
     result["toolbar_count"] = len(by_elem["image_buttons_deforum"])
