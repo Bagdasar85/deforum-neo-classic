@@ -713,8 +713,8 @@ def test_css_report_slot_geometry_and_legacy_blocks_hidden():
     css = (REPO / "style.css").read_text(encoding="utf-8")
     assert "--neo-report-h: 190px;" in css
     slot = css.split("#tab_deforum_interface #html_log_deforum {", 1)[1].split("}", 1)[0]
-    for rule in ("height: var(--neo-report-h);", "min-height: var(--neo-report-h);", "max-height: var(--neo-report-h);", "overflow-x: hidden;", "overflow-y: auto;"):
-        assert rule in slot
+    for rule in ("height: var(--neo-report-h);", "min-height: var(--neo-report-h);", "max-height: var(--neo-report-h);", "overflow-x: hidden !important;", "overflow-y: auto !important;"):
+        assert rule in slot  # !important: Gradio writes inline `overflow: visible` on this Block (found in a real browser)
     assert "#html_log_deforum .performance { display: none !important; }" in css
 
 

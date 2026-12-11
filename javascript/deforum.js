@@ -89,14 +89,17 @@ onUiUpdate(function () {
     }
 });
 
-// A new Generation Report starts at the top. Opening <details> or resizing changes no text, so it never resets the scroll position.
+// A new Generation Report starts at the top. A new report is a new .neo-report node (Gradio re-renders the HTML), so an identical
+// repeated error is detected too; opening <details> or resizing keeps the node, so it never resets the scroll position.
 onUiUpdate(function () {
     const host = gradioApp().querySelector('#html_log_deforum');
     if (!host) return;
-    const signature = host.textContent;
-    if (host._neoReportText === undefined) { host._neoReportText = signature; return; }
-    if (host._neoReportText !== signature) {
-        host._neoReportText = signature;
+    const report = host.querySelector('.neo-report');
+    const text = host.textContent;
+    if (host._neoReportText === undefined) { host._neoReportText = text; host._neoReportNode = report; return; }
+    if (host._neoReportNode !== report || host._neoReportText !== text) {
+        host._neoReportNode = report;
+        host._neoReportText = text;
         host.scrollTop = 0;
     }
 });

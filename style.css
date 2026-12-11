@@ -291,11 +291,13 @@ Contact the authors: https://deforum.github.io/
 	height: var(--neo-report-h);
 	min-height: var(--neo-report-h);
 	max-height: var(--neo-report-h);
-	overflow-x: hidden;
-	overflow-y: auto;
+	/* !important: Gradio's Block writes an inline `overflow: visible` on this element (allow_overflow), which otherwise beats this
+	   rule and lets the report spill into the clipping Group instead of scrolling. This element is the single scroll container. */
+	overflow-x: hidden !important;
+	overflow-y: auto !important;
 	overscroll-behavior: contain;
 	scrollbar-width: thin;
-	scrollbar-color: var(--neo-border) transparent;
+	scrollbar-color: var(--neo-text-subdued) transparent;
 	box-sizing: border-box;
 	padding: var(--neo-space-2) var(--neo-space-3);
 	background: var(--neo-bg-raised);
@@ -303,14 +305,14 @@ Contact the authors: https://deforum.github.io/
 	border-radius: var(--neo-radius-panel);
 	overflow-wrap: anywhere;
 }
-#tab_deforum_interface #html_log_deforum::-webkit-scrollbar { width: 10px; }
+#tab_deforum_interface #html_log_deforum::-webkit-scrollbar { width: 12px; }
 #tab_deforum_interface #html_log_deforum::-webkit-scrollbar-track { background: transparent; }
 #tab_deforum_interface #html_log_deforum::-webkit-scrollbar-thumb {
-	background: var(--neo-border);
+	background: var(--neo-text-subdued);
 	border: 2px solid var(--neo-bg-raised);
 	border-radius: 6px;
 }
-#tab_deforum_interface #html_log_deforum::-webkit-scrollbar-thumb:hover { background: var(--neo-text-subdued); }
+#tab_deforum_interface #html_log_deforum::-webkit-scrollbar-thumb:hover { background: var(--neo-text); }
 #tab_deforum_interface #html_log_deforum * { max-width: 100%; overflow-wrap: anywhere; }
 #tab_deforum_interface #html_log_deforum details { max-width: 100%; }
 #tab_deforum_interface #html_log_deforum pre {
