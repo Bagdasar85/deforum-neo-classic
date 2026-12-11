@@ -694,8 +694,8 @@ def setup_deforum_left_side_ui():
             
         print("✅ All Wan model validation buttons connected")
         
-    except ImportError:
-        print("⚠️ WanModelValidator not available - validation buttons will not work")
+    except ImportError as exc:
+        print(f"⚠️ WanModelValidator not available - validation buttons will not work ({type(exc).__name__}: {exc})")
     except Exception as e:
         print(f"⚠️ Failed to set up validation buttons: {e}")
 

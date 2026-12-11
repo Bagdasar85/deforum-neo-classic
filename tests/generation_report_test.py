@@ -913,5 +913,5 @@ def test_eta_schedules_live_in_keyframes_sampler_with_conditional_visibility(ui_
         assert "Batch, Resume & Extras" in path, name
 
 
-def test_version_is_1_029():
-    assert (REPO / "VERSION").read_text(encoding="utf-8").strip() == "1.029"
+def test_version_is_1_030():
+    assert (REPO / "VERSION").read_text(encoding="utf-8").strip() == "1.030"

@@ -1586,8 +1586,6 @@ def get_tab_wan(dw: SimpleNamespace, wrap_in_tab=True):
     from .args import get_component_names
     component_names = get_component_names()
     
-    print(f"🔗 Connecting Wan generate button...")
-    print(f"📊 Found {len(component_names)} UI components for Wan generation")
     
     # NOTE: enhance_prompts_btn connection is now handled in ui_left.py for proper component access
     
