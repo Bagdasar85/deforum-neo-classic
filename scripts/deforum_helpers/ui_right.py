@@ -94,16 +94,16 @@ def on_ui_tabs():
                         toolbar = gr.Row(elem_id=f"image_buttons_{id_part}", elem_classes=['image-buttons'])
                 with toolbar:
                     # Show/Update/Close are separate buttons so each state has a fixed Lucide icon, label and tooltip.
-                    # DOM order is Show|Update, Copy report, Close: Copy report never moves when the video opens or closes.
+                    # DOM order is Show|Update, Close, Copy report: keep video actions together.
                     tool_classes = ['neo-icon-btn']
                     btn = gr.Button("Show video", elem_id='deforum_show_video_btn', elem_classes=tool_classes, variant='secondary',
                                     scale=0, min_width=0, tooltip="Show video")
                     update_btn = gr.Button("Update video", elem_id='deforum_update_video_btn', elem_classes=tool_classes, variant='secondary',
                                            visible=False, scale=0, min_width=0, tooltip="Update video")
-                    copy_report_btn = gr.Button("Copy report", elem_id='deforum_copy_report_btn', elem_classes=tool_classes + ['neo-icon-btn-copy'],
-                                                variant='secondary', scale=0, min_width=0, tooltip="Copy report")
                     close_btn = gr.Button("Close video", elem_id='deforum_close_video_btn', elem_classes=tool_classes, variant='secondary',
                                           visible=False, scale=0, min_width=0, tooltip="Close video")
+                    copy_report_btn = gr.Button("Copy report", elem_id='deforum_copy_report_btn', elem_classes=tool_classes + ['neo-icon-btn-copy'],
+                                                variant='secondary', scale=0, min_width=0, tooltip="Copy report")
                 components['btn'] = btn
                 gr.HTML(button_icon_style(RESULT_TOOL_ICONS, flash_icons=COPY_FLASH_ICONS), elem_id='deforum_toolbar_icon_style', elem_classes=['neo-style-holder'])
 

@@ -101,6 +101,9 @@ try:
     assert async_component.do_not_save_to_config is True
     assert async_component.value is True  # missing Forge option defaults to ON
     result["async_png_excluded_from_ui_defaults"] = True
+    info_component = interface.blocks[by_elem["deforum_show_info_checkbox"][0]]
+    result["show_info_default"] = info_component.value
+    result["show_info_excluded_from_ui_defaults"] = info_component.do_not_save_to_config is True
     result["duplicate_elem_ids"] = sorted(e for e, ids in by_elem.items() if len(ids) > 1)
     result["overview_settings_path_components"] = len(by_elem.get("deforum_overview_settings_path", []))
     result["settings_file_labels"] = sorted(c["props"].get("elem_id") or "" for c in cfg["components"] if c["props"].get("label") == "Settings File")
@@ -143,6 +146,9 @@ try:
             r = find(ch, cid)
             if r:
                 return r
+    for key, eid in (("main_tabs", "deforum_main_tabs"), ("advanced_tabs", "deforum_advanced_tabs")):
+        node = find(cfg["layout"], by_elem[eid][0])
+        result[key] = [comps[c["id"]]["props"].get("label") for c in node.get("children", [])]
     row_node = find(cfg["layout"], row)
     result["toolbar_children"] = [comps[c["id"]]["props"].get("elem_id") for c in row_node.get("children", [])]
     result["toolbar_count"] = len(by_elem["image_buttons_deforum"])

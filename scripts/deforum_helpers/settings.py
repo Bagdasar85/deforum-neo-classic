@@ -314,7 +314,10 @@ def load_all_settings(*args, ui_launch=False, update_path=False, strict=False, *
     result = {}
     for key, default_val in data.items():
         val = jdata.get(key, default_val)
-        if key == 'sampler' and isinstance(val, int):
+        if key == 'show_info_on_ui':
+            # Presentation preference, not a generation setting. Keep the legacy field/arity.
+            val = False if ui_launch else default_val
+        elif key == 'sampler' and isinstance(val, int):
             from modules.sd_samplers import samplers_for_img2img
             val = samplers_for_img2img[val].name
         elif key == 'fill' and isinstance(val, int):

@@ -1,7 +1,7 @@
 {
     "W": 1280,
     "H": 720,
-    "show_info_on_ui": true,
+    "show_info_on_ui": false,
     "tiling": false,
     "restore_faces": false,
     "seed_resize_from_w": 0,

@@ -723,10 +723,10 @@ def test_ui_single_toolbar_row(ui_facts):
     kids = ui_facts["toolbar_children"]
     stock = ["deforum_open_folder", "save_deforum", "save_zip_deforum", "deforum_send_to_img2img", "deforum_send_to_inpaint", "deforum_send_to_extras"]
     assert kids[:6] == stock  # Forge's own buttons keep their ids and order
-    assert kids[6:] == ["deforum_show_video_btn", "deforum_update_video_btn", "deforum_copy_report_btn", "deforum_close_video_btn"]
+    assert kids[6:] == ["deforum_show_video_btn", "deforum_update_video_btn", "deforum_close_video_btn", "deforum_copy_report_btn"]
     btns = ui_facts["toolbar_buttons"]
-    assert [btns[k]["visible"] for k in kids[6:]] == [True, False, True, False]
-    assert [btns[k]["value"] for k in kids[6:]] == ["Show video", "Update video", "Copy report", "Close video"]
+    assert [btns[k]["visible"] for k in kids[6:]] == [True, False, False, True]
+    assert [btns[k]["value"] for k in kids[6:]] == ["Show video", "Update video", "Close video", "Copy report"]
 
 
 def test_ui_video_buttons_wiring(ui_facts):
@@ -780,3 +780,12 @@ def test_unknown_failure_details_are_escaped():
     assert "<script>" not in report.to_html()
     assert "&lt;script&gt;" in report.to_html()
     assert "Original error: ValueError: <script>" in report.to_text()
+
+
+def test_compact_navigation_and_show_info_default(ui_facts):
+    assert ui_facts["main_tabs"] == ["Overview", "Run", "Keyframes", "Prompts", "Init", "ControlNet", "Output", "Advanced"]
+    assert ui_facts["advanced_tabs"] == ["FreeU", "Kohya HR Fix", "Hybrid Video", "Distribution", "Wan Video", "Camera Shakify", "Parseq"]
+    assert ui_facts["show_info_default"] is False
+    assert ui_facts["show_info_excluded_from_ui_defaults"] is True
+    defaults = json.loads((REPO / "scripts" / "default_settings.txt").read_text(encoding="utf-8"))
+    assert defaults["show_info_on_ui"] is False

@@ -16,13 +16,13 @@
 
 from types import SimpleNamespace
 import gradio as gr
-from .gradio_funcs import change_css, handle_change_functions
+from .gradio_funcs import handle_change_functions
 from .args import DeforumArgs, DeforumAnimArgs, ParseqArgs, DeforumOutputArgs, RootArgs, LoopArgs, FreeUArgs, KohyaHRFixArgs, WanArgs
 from .deforum_controlnet import setup_controlnet_ui
 from .ui_overview import build_overview_tab, get_identity_html
 from .ui_icons import TAB_ICONS, tab_icon_style
 from .ui_elements import (get_tab_run, get_tab_keyframes, get_tab_prompts, get_tab_init,
-                          get_tab_hybrid, get_tab_output, get_tab_freeu, get_tab_kohya_hrfix)
+                          get_tab_output)
 
 def set_arg_lists():
     # convert dicts to NameSpaces for easy working (args.param instead of args['param']
@@ -136,6 +136,8 @@ def setup_deforum_left_side_ui():
         show_info_on_ui = gr.Checkbox(label="Show more info", value=d.show_info_on_ui, interactive=True,
                                       elem_id='deforum_show_info_checkbox', elem_classes=['neo-identity-info'],
                                       container=False, scale=0, min_width=140)
+        # Session UI preference: do not restore a stale Forge ui-config value.
+        show_info_on_ui.do_not_save_to_config = True
     # Lucide icons for the nested Keyframes/Output tabs (main tabs stay icon-free); styles target stable tab elem_ids.
     gr.HTML(tab_icon_style(TAB_ICONS), elem_id='deforum_tab_icon_style', elem_classes=['neo-style-holder'])
     with gr.Blocks():
@@ -149,19 +151,17 @@ def setup_deforum_left_side_ui():
             tab_prompts_params = get_tab_prompts(da)  # Prompts tab
             tab_init_params = get_tab_init(d, da, dp)  # Init tab
             controlnet_dict = setup_controlnet_ui()  # ControlNet tab
-            tab_freeu_params = get_tab_freeu(dfu)  # FreeU tab
-            tab_kohya_hrfix_params = get_tab_kohya_hrfix(dku)  # Kohya tab
-            tab_hybrid_params = get_tab_hybrid(da)  # Hybrid tab
             tab_output_params = get_tab_output(da, dv)  # Output tab
-            # Advanced tab (Distribution, Wan Video, Camera Shakify, Parseq) - Wan imports still isolated
+            # Advanced contains the specialized tools; Wan imports stay isolated.
             from .ui_elements import get_tab_advanced
-            tab_advanced_params = get_tab_advanced(d, da, dp, dw)  # Advanced tab
+            tab_advanced_params = get_tab_advanced(d, da, dp, dw, dfu, dku)  # Advanced tab
             # add returned gradio elements from main tabs to locals()
-            for key, value in {**tab_run_params, **tab_keyframes_params, **tab_prompts_params, **tab_init_params, **controlnet_dict, **tab_freeu_params, **tab_kohya_hrfix_params, **tab_hybrid_params, **tab_output_params, **tab_advanced_params}.items():
+            for key, value in {**tab_run_params, **tab_keyframes_params, **tab_prompts_params, **tab_init_params, **controlnet_dict, **tab_output_params, **tab_advanced_params}.items():
                 locals()[key] = value
 
     # Gradio's Change functions - hiding and renaming elements based on other elements
-    show_info_on_ui.change(fn=change_css, inputs=show_info_on_ui, outputs=[gr.HTML()])
+    # Show more info is applied directly from the native checkbox state in style.css,
+    # including the initial render; no server callback or delayed HTML style is needed.
     handle_change_functions(locals())
 
     # Set up Wan Generate button if it exists - with better error handling

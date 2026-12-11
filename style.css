@@ -690,3 +690,9 @@ html.neo-error-modal-open, html.neo-error-modal-open body { overflow: hidden !im
 #tab_deforum_interface #html_log_deforum .neo-report-error-row b { font-weight: 600; }
 #tab_deforum_interface #html_log_deforum .neo-report-error-details { color: var(--neo-text-subdued); }
 #tab_deforum_interface #html_log_deforum .neo-report-error-details summary { cursor: pointer; }
+
+/* Show more info: session-local presentation, effective even before any callback.
+   Keep the original Forge Gradio info-class selector as a compatibility fallback. */
+#tab_deforum_interface:has(#deforum_show_info_checkbox):not(:has(#deforum_show_info_checkbox input:checked)) :is(span.info, p.info, .svelte-e8n7p6, #f_interp_accord) {
+    display: none !important;
+}

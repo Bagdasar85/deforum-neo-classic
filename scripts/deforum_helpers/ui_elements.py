@@ -1921,11 +1921,14 @@ def get_tab_output(da, dv):
     return {k: v for k, v in {**locals(), **vars()}.items()}
 
 
-def get_tab_advanced(d, da, dp, dw):
-    """Advanced main tab: Distribution, Wan Video, Camera Shakify, Parseq (relocated, components created once)."""
+def get_tab_advanced(d, da, dp, dw, dfu, dku):
+    """Advanced tools, built exactly once in their existing component factories."""
     components = {}
-    with gr.TabItem("Advanced"):
-        with gr.Tabs():
+    with gr.TabItem("Advanced", elem_id="deforum_advanced_tab"):
+        with gr.Tabs(elem_id="deforum_advanced_tabs"):
+            components.update(get_tab_freeu(dfu))
+            components.update(get_tab_kohya_hrfix(dku))
+            components.update(get_tab_hybrid(da))
             with gr.TabItem("Distribution"):
                 keyframe_distribution = create_row(da.keyframe_distribution)
                 create_keyframe_distribution_info_tab()
