@@ -22,7 +22,7 @@ import modules.shared as sh
 from modules.sd_models import FakeInitialModel
 
 from .args import DeforumArgs, DeforumAnimArgs, DeforumOutputArgs, ParseqArgs, LoopArgs, get_settings_component_names, \
-    pack_args, FreeUArgs, KohyaHRFixArgs, WanArgs
+    pack_args, FreeUArgs, KohyaHRFixArgs, WanArgs, normalize_fps
 from .defaults import mask_fill_choices, get_camera_shake_list
 from .deforum_controlnet import controlnet_component_names
 from .deprecation_utils import handle_deprecated_settings
@@ -320,6 +320,8 @@ def load_all_settings(*args, ui_launch=False, update_path=False, strict=False, *
         elif key == 'sampler' and isinstance(val, int):
             from modules.sd_samplers import samplers_for_img2img
             val = samplers_for_img2img[val].name
+        elif key == 'fps':
+            val = normalize_fps(val, default_val)  # legacy float / out-of-range / empty values -> valid integer 1-240
         elif key == 'fill' and isinstance(val, int):
             val = mask_fill_choices[val]
         elif key in {'reroll_blank_frames', 'noise_type'} and key not in jdata:
@@ -426,6 +428,8 @@ def load_video_settings(*args, strict=False, **kwargs):
             else:
                 # Default to None if not specified
                 ret.append('None')
+        elif key == 'fps':
+            ret.append(normalize_fps(jdata.get(key, data[key]), data[key]))
         elif key in jdata:
             ret.append(jdata[key])
         else:

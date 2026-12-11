@@ -203,7 +203,7 @@ def run_deforum(*args):
                     def validate_wan_settings(wan_args):
                         """Simple Wan settings validation"""
                         if video_args.fps <= 0:
-                            raise ValueError("FPS must be greater than 0 (set in Output tab)")
+                            raise ValueError("FPS must be greater than 0 (set in Overview tab)")
                             
                         print("✅ Wan settings validated")
                     

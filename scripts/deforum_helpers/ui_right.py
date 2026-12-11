@@ -21,8 +21,7 @@ from modules.call_queue import wrap_gradio_gpu_call
 from .run_deforum import run_deforum
 from .settings import save_settings, load_all_settings, load_video_settings, get_default_settings_path, update_settings_path
 from .ui_left import setup_deforum_left_side_ui
-from .ui_overview import (OVERVIEW_FIELDS, get_startup_banner, mirror_components, overview_updates_from,
-                          wire_overview_sync, sync_initial_values)
+from .ui_overview import get_startup_banner, wire_overview_controls, refresh_performance_options
 from scripts.deforum_extend_paths import deforum_sys_extend
 import gradio as gr
 import os
@@ -218,21 +217,19 @@ def on_ui_tabs():
                                                "The selected file could not be read or interpreted. Settings were not loaded.",
                                                f"{type(exc).__name__}: {exc}")
 
-        # Overview mirrors (UI-only, not canonical) are refreshed from the same loader result.
+        # The Overview components are the canonical ones: loaders write them directly, no fan-out is needed.
         overview = components['overview']
-        overview_mirrors = mirror_components(overview)
-        settings_names = get_settings_component_names()
 
-        def load_all_with_overview(*args):
+        def load_all_with_error(*args):
             res, error = checked_load(load_all_settings, args, "Load All Settings")
             if res is None:
-                return [gr.update() for _ in settings_component_list + overview_mirrors] + [error]
-            return res + overview_updates_from(res, settings_names) + [""]
+                return [gr.update() for _ in settings_component_list] + [error]
+            return res + [""]
 
         load_settings_btn.click(
-            fn=wrap_gradio_call(load_all_with_overview),
+            fn=wrap_gradio_call(load_all_with_error),
             inputs=[settings_path] + settings_component_list,
-            outputs=settings_component_list + overview_mirrors + [error_dialog],
+            outputs=settings_component_list + [error_dialog],
         )
 
         # Paste & Load: the browser clipboard is read client-side (js runs BEFORE fn and its return value replaces the
@@ -255,9 +252,9 @@ def on_ui_tabs():
         }
         '''
 
-        def paste_and_load_with_overview(*args):
+        def paste_and_load(*args):
             path = args[0]
-            unchanged = [gr.update() for _ in [settings_path] + settings_component_list + overview_mirrors]
+            unchanged = [gr.update() for _ in [settings_path] + settings_component_list]
             if not isinstance(path, str) or path.startswith(PASTE_FAIL_PREFIX):
                 reason = path[len(PASTE_FAIL_PREFIX):] if isinstance(path, str) else 'no data'
                 return unchanged + [error_dialog_html("Clipboard unavailable",
@@ -265,33 +262,30 @@ def on_ui_tabs():
             res, error = checked_load(load_all_settings, args, "Paste & Load")
             if res is None:
                 return unchanged + [error]
-            return [path] + res + overview_updates_from(res, settings_names) + [""]
+            return [path] + res + [""]
 
-        paste_outputs = [settings_path] + settings_component_list + overview_mirrors + [error_dialog]
+        paste_outputs = [settings_path] + settings_component_list + [error_dialog]
         paste_load_btn.click(
-            fn=wrap_gradio_call(paste_and_load_with_overview),
+            fn=wrap_gradio_call(paste_and_load),
             _js=paste_load_js,
             inputs=[settings_path] + settings_component_list,
             outputs=paste_outputs,
         )
 
-        video_settings_names = list(DeforumOutputArgs().keys())
-
-        def load_video_with_overview(*args):
+        def load_video_with_error(*args):
             res, error = checked_load(load_video_settings, args, "Load Video Settings")
             if res is None:
-                return [gr.update() for _ in video_settings_component_list] + [gr.update(), error]
-            fps_update = overview_updates_from(res, video_settings_names)[OVERVIEW_FIELDS.index('fps')]
-            return res + [fps_update, ""]
+                return [gr.update() for _ in video_settings_component_list] + [error]
+            return res + [""]
 
         load_video_settings_btn.click(
-            fn=wrap_gradio_call(load_video_with_overview),
+            fn=wrap_gradio_call(load_video_with_error),
             inputs=[settings_path] + video_settings_component_list,
-            outputs=video_settings_component_list + [overview['fps'], error_dialog],
+            outputs=video_settings_component_list + [error_dialog],
         )
 
-        # Overview <-> canonical bidirectional sync (user-input callbacks), Seed random, Async PNG option.
-        wire_overview_sync(overview, components)
+        # Overview-only controls: FPS normalization, Seed random, Append timestring, Performance options.
+        wire_overview_controls(overview)
         
     # handle settings loading on UI launch
     def trigger_load_general_settings():
@@ -326,8 +320,8 @@ def on_ui_tabs():
         for key, value in updated_values.items():
             if key in settings_component_name_to_obj:
                 settings_component_name_to_obj[key].value = value['value']
-        # Mirrors were created with the default values; bring them in line with the just-loaded canonical values.
-        sync_initial_values(overview, components)
+        # Performance options come from Forge options, not from the settings file.
+        refresh_performance_options(overview)
     # Always load settings on startup - either from persistent settings path (if enabled),
     # from webui root, or from the extension's default settings
     trigger_load_general_settings()

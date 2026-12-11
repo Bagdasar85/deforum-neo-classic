@@ -33,7 +33,7 @@ This enhanced Wan integration adds powerful AI-driven prompt enhancement and int
 1. **Configure Your Animation**:
    - Set up your prompts in the **Prompts tab**
    - Configure movement schedules in **Keyframes** (translation, rotation, zoom)
-   - Set your FPS in the **Output tab**
+   - Set your FPS in the **Overview tab**
 
 2. **Enable AI Enhancement**:
    - Go to the **Wan Video tab**

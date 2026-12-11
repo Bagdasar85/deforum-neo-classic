@@ -170,7 +170,10 @@ try:
     result["generate_input_count"] = [len(d["inputs"]) for d in gen]
     result["component_names_count"] = len(get_component_names())
     result["settings_names_count"] = len(get_settings_component_names())
-    result["overview_fields"] = list(uo.OVERVIEW_FIELDS)
+    result["mirror_api_removed"] = not any(hasattr(uo, n) for n in (
+        "OVERVIEW_FIELDS", "mirror_components", "overview_updates_from", "update_value_of", "wire_overview_sync",
+        "sync_initial_values", "fps_to_number", "number_to_canonical_fps", "fps_to_number_update", "normalize_fps_input"))
+    result["canonical_overview_fields"] = list(uo.CANONICAL_OVERVIEW_FIELDS)
     result["load_all_outputs"] = [len(d["outputs"]) for d in deps_for("deforum_load_settings_btn")]
     result["canonical_overview_in_generate"] = {}
     for name in uo.CANONICAL_OVERVIEW_FIELDS:
@@ -237,9 +240,121 @@ try:
     result["failed_load_untouched"] = all(isinstance(o, dict) and "value" not in o for o in bad_out[:-1])
     result["failed_load_error_shown"] = bool(bad_out[-1]) and isinstance(bad_out[-1], str)
     result["failed_load_len"] = len(bad_out) == len(bad["outputs"])
-    ups = uo.overview_updates_from([1, 24.0, "x", 5], ["animation_mode", "fps", "sampler", "diffusion_cadence"])
-    result["updates_from"] = [[u.get("value") if isinstance(u, dict) else u, isinstance(u, dict) and "value" in u] for u in ups]
-    result["updates_from_mismatch_len"] = len(uo.overview_updates_from([1], ["a", "b"]))
+    # ---- OVERVIEW-CANONICAL-001 facts -----------------------------------------------------------------------------
+    import tempfile
+    from scripts.deforum_helpers import args as dargs
+    from scripts.deforum_helpers import settings as dsettings
+    ov_names = ("animation_mode", "max_frames", "fps", "diffusion_cadence")
+    result["canonical_elem_ids"] = {n: by_elem.get("deforum_overview_" + n, []) == [ur_components[n]._id] for n in ov_names}
+    result["canonical_paths"] = {n: path_labels(ur_components[n]._id) for n in ov_names + ("border",)}
+    keyframes_labels = set()
+    kf_node = next(c for c in find(cfg["layout"], by_elem["deforum_main_tabs"][0])["children"] if comps[c["id"]]["props"].get("label") == "Keyframes")
+    def collect(node):
+        for ch in node.get("children", []):
+            keyframes_labels.add(comps[ch["id"]]["props"].get("label"))
+            collect(ch)
+    collect(kf_node)
+    result["keyframes_has_base_params"] = sorted(l for l in ("Animation mode", "Max frames", "Cadence", "FPS") if l in keyframes_labels)
+    output_labels = set()
+    out_node = next(c for c in find(cfg["layout"], by_elem["deforum_main_tabs"][0])["children"] if comps[c["id"]]["props"].get("label") == "Output")
+    def collect_out(node):
+        for ch in node.get("children", []):
+            output_labels.add(comps[ch["id"]]["props"].get("label"))
+            collect_out(ch)
+    collect_out(out_node)
+    result["output_has_fps"] = "FPS" in output_labels
+    border = comps[ur_components["border"]._id]
+    result["border"] = {"type": border["type"], "choices": [c[0] if isinstance(c, list) else c for c in border["props"]["choices"]],
+                        "value": border["props"]["value"], "label": border["props"]["label"]}
+    fpsp = comps[ur_components["fps"]._id]
+    result["fps_component"] = {"type": fpsp["type"], "precision": fpsp["props"].get("precision"), "min": fpsp["props"].get("minimum"),
+                               "max": fpsp["props"].get("maximum"), "value": fpsp["props"].get("value"), "label": fpsp["props"].get("label")}
+    result["am_component"] = {"type": comps[ur_components["animation_mode"]._id]["type"],
+                              "choices": [c[0] for c in comps[ur_components["animation_mode"]._id]["props"]["choices"]],
+                              "value": comps[ur_components["animation_mode"]._id]["props"]["value"]}
+    result["mf_cad_values"] = [comps[ur_components[n]._id]["props"].get("value") for n in ("max_frames", "diffusion_cadence")]
+    # No dependency may reference a missing component or list the same output twice; nothing targets the old mirrors.
+    # (Forge's FormRow/FormColumn are MagicMocks in this harness: only real integer block ids are checked.)
+    refs = lambda d: [i for i in d["inputs"] + d["outputs"] + [t[0] for t in d["targets"]] if isinstance(i, int)]
+    result["dangling_refs"] = [d["id"] for d in cfg["dependencies"] if any(i not in interface.blocks for i in refs(d))]
+    result["duplicate_outputs"] = [d["id"] for d in cfg["dependencies"] if len(d["outputs"]) != len(set(d["outputs"]))]
+    result["fps_in_outputs"] = {k: [d["outputs"].count(ur_components["fps"]._id) for d in deps_for(e)] for k, e in
+                                (("load_all", "deforum_load_settings_btn"), ("load_video", "deforum_load_video_settings_btn"), ("paste", "deforum_paste_load_btn"))}
+    result["load_video_io"] = [[len(d["inputs"]), len(d["outputs"])] for d in deps_for("deforum_load_video_settings_btn")]
+    result["video_names_count"] = len(list(dargs.DeforumOutputArgs().keys()))
+    result["fps_in_generate_inputs"] = gen[0]["inputs"].count(ur_components["fps"]._id)
+    # FPS submit normalization (the only Overview FPS callback)
+    fps_deps = [d for d in cfg["dependencies"] if any(t[0] == ur_components["fps"]._id for t in d["targets"])]
+    result["fps_events"] = sorted((t[1], comps[o]["props"].get("label")) for d in fps_deps for t in d["targets"] for o in d["outputs"] if t[0] == ur_components["fps"]._id)
+    sub = [d for d in fps_deps if any(t[1] == "submit" for t in d["targets"])]
+    result["fps_submit_io"] = [[d["inputs"] == [ur_components["fps"]._id], d["outputs"] == [ur_components["fps"]._id]] for d in sub]
+    result["fps_submit_values"] = [interface.fns[sub[0]["id"]].fn(v) for v in ("", None, 0, 999, 24.6, "abc", 30)]
+    result["normalize_fps"] = [dargs.normalize_fps(v) for v in (None, "", "x", float("nan"), float("inf"), -5, 0, 1, 24.0, 239.6, 300)]
+    result["normalize_fps_fallback"] = [dargs.normalize_fps(None, 24), dargs.normalize_fps("x", "bad"), dargs.normalize_fps(5, 24)]
+    # Consumers of the canonical FPS: Frame Interpolation (pics) and Frames to Video; Wan receives all component values.
+    fps_cid = ur_components["fps"]._id
+    result["fps_consumers"] = sorted(getattr(interface.fns[d["id"]].fn, "__name__", "?") for d in cfg["dependencies"] if fps_cid in d["inputs"] and d["id"] not in [x["id"] for x in gen])
+    result["fps_consumers_stable"] = all(getattr(interface.fns[d["id"]].fn, "__name__", "?") != "?" for d in cfg["dependencies"] if fps_cid in d["inputs"])
+    wan = [d for d in cfg["dependencies"] if getattr(interface.fns[d["id"]].fn, "__name__", "") == "wan_generate_wrapper"]
+    result["wan_inputs_canonical"] = [[ur_components[n]._id in d["inputs"] for n in ov_names] for d in wan]
+    # Mode-dependent visibility: run every handler bound to Animation mode with each mode and record the visibility.
+    am_id = ur_components["animation_mode"]._id
+    am_deps = [d for d in cfg["dependencies"] if any(t[0] == am_id and t[1] == "change" for t in d["targets"])]
+    result["am_dep_outputs_exist"] = all(o in interface.blocks for d in am_deps for o in d["outputs"] if isinstance(o, int))
+    vis = {}
+    names_by_id = {c._id: n for n, c in ur_components.items() if hasattr(c, "_id")}
+    result["am_unnamed_outputs"] = sorted({str(o) for d in am_deps for o in d["outputs"] if o not in names_by_id})
+    for mode in ("2D", "3D", "Video Input", "Interpolation", "Wan Video"):
+        vis[mode] = {}
+        for d in am_deps:
+            vals = [mode if i == am_id else interface.blocks[i].value for i in d["inputs"]]
+            out = interface.fns[d["id"]].fn(*vals)
+            out = out if isinstance(out, (list, tuple)) else [out]
+            for o, u in zip(d["outputs"], out):
+                if isinstance(u, dict) and "visible" in u:
+                    vis[mode].setdefault(names_by_id.get(o, str(o)), []).append(u["visible"])
+    result["mode_visibility"] = {m: {n: v for n, v in d.items() if n in ("max_frames", "diffusion_cadence", "only_3d_motion_column", "only_2d_motion_column", "guided_images_accord")} for m, d in vis.items()}
+    result["border_always_visible"] = all(n != "border" for d in vis.values() for n in d)
+    result["am_load_outputs"] = {k: [d["outputs"].count(am_id) for d in deps_for(e)] for k, e in
+                                 (("load_all", "deforum_load_settings_btn"), ("paste", "deforum_paste_load_btn"))}
+    # Settings round trip + legacy FPS values through every loader (real handlers / real loader functions).
+    tmp = tempfile.mkdtemp()
+    def settings_file(name, payload):
+        # Baseline loader quirk (not part of this PATCH): files lacking these keys (and prompts) hit a pre-existing error.
+        payload = dict({"noise_type": "perlin", "reroll_blank_frames": "ignore", "prompts": {"0": "a"}}, **payload)
+        path = os.path.join(tmp, name)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(payload, f)
+        return path
+    def run_handler(elem, path, field):
+        d = deps_for(elem)[0]
+        args = [interface.blocks[i].value for i in d["inputs"]]
+        args[0] = path
+        out = list(interface.fns[d["id"]].fn(*args))
+        idx = [i for i, o in enumerate(d["outputs"]) if o == ur_components[field]._id]
+        return out[idx[0]] if idx else "<not an output>"
+    fps_cases = {"float": 24.0, "high": 300, "zero": 0, "none": None, "text": "abc", "legacy30": 30, "str": "48"}
+    result["fps_loaded"] = {}
+    for label, val in fps_cases.items():
+        path = settings_file(label + ".txt", {"fps": val, "animation_mode": "3D", "max_frames": 77, "diffusion_cadence": 4, "border": "wrap"})
+        fps_row = {}
+        for key, elem in (("load_all", "deforum_load_settings_btn"), ("paste", "deforum_paste_load_btn"), ("load_video", "deforum_load_video_settings_btn")):
+            fps_row[key] = run_handler(elem, path, "fps")
+        startup = dsettings.load_all_settings(path, *[interface.blocks[i].value for i in deps_for("deforum_load_settings_btn")[0]["inputs"][1:]], ui_launch=True)[0]
+        fps_row["startup"] = startup["fps"]["value"]
+        result["fps_loaded"][label] = fps_row
+    result["fps_missing_key"] = {k: run_handler(e, settings_file("nofps.txt", {"max_frames": 5}), "fps") for k, e in
+                                 (("load_all", "deforum_load_settings_btn"), ("load_video", "deforum_load_video_settings_btn"))}
+    full = settings_file("full.txt", {"animation_mode": "3D", "max_frames": 77, "diffusion_cadence": 4, "fps": 25, "border": "wrap"})
+    result["roundtrip_values"] = {n: run_handler("deforum_load_settings_btn", full, n) for n in ov_names + ("border",)}
+    result["video_roundtrip_fps"] = run_handler("deforum_load_video_settings_btn", full, "fps")
+    # Failed load keeps FPS untouched (no value), for Load All / Paste / Load Video.
+    missing = os.path.join(tmp, "missing.txt")
+    result["failed_fps"] = {k: run_handler(e, missing, "fps") for k, e in
+                            (("load_all", "deforum_load_settings_btn"), ("paste", "deforum_paste_load_btn"), ("load_video", "deforum_load_video_settings_btn"))}
+    # Save Settings serializes the canonical components under the unchanged JSON keys.
+    save_d = deps_for("deforum_save_settings_btn")[0]
+    result["save_inputs_contain"] = [ur_components[n]._id in save_d["inputs"] for n in ov_names + ("border",)]
     row_node = find(cfg["layout"], row)
     result["toolbar_children"] = [comps[c["id"]]["props"].get("elem_id") for c in row_node.get("children", [])]
     result["toolbar_count"] = len(by_elem["image_buttons_deforum"])

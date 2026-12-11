@@ -16,30 +16,26 @@
 
 """Overview tab (NEO-CLASSIC-OVERVIEW-UI-001, consolidated with the former Run tab in OVERVIEW-CONSOLIDATION-001).
 
-The Overview tab owns the canonical components of the base parameters (CANONICAL_OVERVIEW_FIELDS): sampler, scheduler,
-steps, W, H, seed, batch_name and the Batch / Resume / Extras controls. They are consumed directly by Generate / Save
-Settings / Load Settings and need no synchronization.
-
-Animation mode, Max frames, Cadence and FPS remain *mirrors* (OVERVIEW_FIELDS) of the canonical components of the
-Keyframes and Output tabs. Mirrors are never part of get_component_names() and are kept in sync only through user-input
-(``.input``) callbacks plus explicit fan-out from the loaders.
+The Overview tab is the sole owner of the canonical base-parameter components (CANONICAL_OVERVIEW_FIELDS): sampler,
+scheduler, steps, W, H, animation_mode, max_frames, fps, diffusion_cadence, seed, batch_name and the Batch / Resume /
+Extras controls. They are consumed directly by Generate / Save Settings / Load Settings and the dependent handlers;
+there are no mirrors, no synchronization callbacks and no loader fan-out.
 """
 
 import gradio as gr
 
 from .general_utils import get_app_version, get_deforum_version
+from .args import FPS_MIN, FPS_MAX, normalize_fps
 from .async_png_options import ASYNC_PNG_OPTION_KEY, get_async_png_option
 from .conditioning_cache import OPTION_KEY as COND_CACHE_OPTION_KEY, get_conditioning_cache_option
 from .ui_icons import FIELD_BUTTON_ICONS, button_icon_style
 
 # Canonical components created (and owned) by the Overview tab; ui_left injects them under these names.
 CANONICAL_OVERVIEW_FIELDS = ('sampler', 'scheduler', 'steps', 'W', 'H', 'seed', 'batch_name',
+                             'animation_mode', 'max_frames', 'fps', 'diffusion_cadence',
                              'restore_faces', 'tiling', 'motion_preview_mode',
                              'override_settings_with_file', 'custom_settings_file',
                              'resume_from_timestring', 'resume_timestring')
-
-# Canonical component name (Keyframes / Output) -> mirrored in Overview. Order is the order of the Overview output lists.
-OVERVIEW_FIELDS = ('animation_mode', 'max_frames', 'fps', 'diffusion_cadence')
 
 TIMESTRING_SUFFIX = '_{timestring}'
 
@@ -71,32 +67,10 @@ def get_identity_html():
     )
 
 
-FPS_MIN, FPS_MAX = 1, 240
-
-
-def fps_to_number(value):
-    """Canonical FPS slider value -> Overview integer input value (None when not convertible)."""
-    try:
-        return min(FPS_MAX, max(FPS_MIN, int(round(float(value)))))
-    except (TypeError, ValueError, OverflowError):
-        return None
-
-
-def number_to_canonical_fps(value):
-    """Overview FPS input -> canonical slider update. Empty/invalid input leaves the canonical value untouched."""
-    v = fps_to_number(value)
-    return gr.update() if v is None else v
-
-
-def fps_to_number_update(value):
-    v = fps_to_number(value)
-    return gr.update() if v is None else v
-
-
-def normalize_fps_input(value, canonical_value):
-    """On submit (Enter): show the clamped integer; fall back to the canonical value if the field was left empty/invalid."""
-    v = fps_to_number(value)
-    return fps_to_number(canonical_value) if v is None else v
+def fps_field_value(value):
+    """FPS input after the user presses Enter: clamped integer 1-240; empty or invalid input is reset to
+    the default so the canonical component never holds a value that Generate or the video tools cannot use."""
+    return normalize_fps(value)
 
 
 def append_timestring(batch_name):
@@ -111,20 +85,19 @@ def random_seed():
     return -1
 
 
-def _mirror_def(defs, name, **overrides):
+def _canonical_def(defs, name, **overrides):
     return dict(defs[name], elem_id=f'deforum_overview_{name}', **overrides)
 
 
 def build_overview_tab(d, da, dv):
-    """Builds the first tab. Base parameters are the canonical components; animation_mode / max_frames / fps /
-    diffusion_cadence are mirrors created from the same argument definitions as their canonical components (created
-    later by the Keyframes / Output builders), so label/range/choices/default always match."""
+    """Builds the first tab. Every base parameter shown here is the one canonical component of that parameter, created from
+    its argument definition (label/range/choices/default come from args.py)."""
     from .ui_elements import create_gr_elem, create_row
     defs = {'W': d.W, 'H': d.H, 'animation_mode': da.animation_mode, 'max_frames': da.max_frames, 'fps': dv.fps,
             'diffusion_cadence': da.diffusion_cadence, 'sampler': d.sampler, 'scheduler': d.scheduler,
             'steps': d.steps, 'seed': d.seed, 'batch_name': d.batch_name}
     cell = dict(scale=1, min_width=0, elem_classes=['neo-cell'])
-    # FPS is an integer input here (the canonical Output-tab slider is unchanged); same look as Max frames.
+    # FPS is a compact integer input (1-240); same look as Max frames.
     fps_def = dict(defs['fps'], type='number', precision=0, minimum=FPS_MIN, maximum=FPS_MAX)
     fps_def.pop('step', None)
     fps_def['info'] = f"{FPS_MIN}-{FPS_MAX}"
@@ -136,7 +109,7 @@ def build_overview_tab(d, da, dv):
             'max_frames': defs['max_frames'], 'fps': fps_def, 'diffusion_cadence': cadence_def, 'steps': steps_def,
             'batch_name': batch_def}
     def field(name, extra=()):
-        return create_gr_elem(_mirror_def(spec, name, **dict(cell, elem_classes=cell['elem_classes'] + list(extra))))
+        return create_gr_elem(_canonical_def(spec, name, **dict(cell, elem_classes=cell['elem_classes'] + list(extra))))
     ov = {}
     with gr.TabItem("Overview", elem_id='deforum_overview_tab', elem_classes=['neo-overview']):
         gr.HTML("<small>" + SCHEDULE_NOTE + "</small>", elem_classes=['neo-note'])
@@ -147,7 +120,7 @@ def build_overview_tab(d, da, dv):
             ov['W'] = field('W')
             ov['H'] = field('H')
         with gr.Row(variant='compact', elem_classes=['neo-row', 'neo-row-full']):
-            ov['animation_mode'] = create_gr_elem(_mirror_def(defs, 'animation_mode', scale=1, min_width=0, elem_classes=['neo-cell']))
+            ov['animation_mode'] = create_gr_elem(_canonical_def(defs, 'animation_mode', scale=1, min_width=0, elem_classes=['neo-cell']))
         with gr.Row(variant='compact', elem_classes=['neo-row']):
             ov['max_frames'] = field('max_frames')
             ov['fps'] = field('fps')
@@ -157,7 +130,7 @@ def build_overview_tab(d, da, dv):
         # Seed [Random] | Batch name [Timestring]: two groups, roughly 40/60 (see style.css .neo-seedbatch-*).
         with gr.Row(variant='compact', elem_classes=['neo-row', 'neo-row-seedbatch']):
             with gr.Row(variant='compact', elem_classes=['neo-seedbatch-group', 'neo-seedbatch-seed']):
-                ov['seed'] = create_gr_elem(_mirror_def(defs, 'seed', info=None, scale=1, min_width=0, elem_classes=['neo-cell', 'neo-seed-field']))
+                ov['seed'] = create_gr_elem(_canonical_def(defs, 'seed', info=None, scale=1, min_width=0, elem_classes=['neo-cell', 'neo-seed-field']))
                 ov['seed_random_btn'] = gr.Button('Random seed', elem_id='deforum_overview_seed_random',
                                                   elem_classes=['neo-icon-field-btn'], scale=0, min_width=0,
                                                   tooltip="Random seed (-1)")
@@ -197,10 +170,6 @@ def build_overview_tab(d, da, dv):
                                                     info="Experimental. Reuses text conditioning within a job for supported Z-Image and SDXL Legacy 2D/3D generations. Unsupported configurations use the original path. Takes effect on the next job. Default: on.")
             ov['conditioning_cache'].do_not_save_to_config = True
     return ov
-
-
-def mirror_components(ov):
-    return [ov[name] for name in OVERVIEW_FIELDS]
 
 
 # ---- Async PNG option (the one existing, persistent Forge option; no independent state) -------------------------------
@@ -247,49 +216,14 @@ def set_conditioning_cache_option(value):
     return _get_conditioning_cache_option()
 
 
-# ---- Fan-out helpers -------------------------------------------------------------------------------------------------
-
-def update_value_of(item):
-    """Turns a canonical-output item (plain value or gr.update dict) into an update for the Overview mirror."""
-    if isinstance(item, dict) and item.get('__type__') == 'update':
-        return gr.update(value=item['value']) if 'value' in item else gr.update()
-    return gr.update(value=item)
-
-
-def overview_updates_from(result, names):
-    """``result`` is a loader's output list aligned with ``names``; returns updates for OVERVIEW_FIELDS."""
-    result = list(result)
-    if len(result) != len(names):
-        return [gr.update() for _ in OVERVIEW_FIELDS]
-    by_name = dict(zip(names, result))
-    updates = [update_value_of(by_name[n]) if n in by_name else gr.update() for n in OVERVIEW_FIELDS]
-    i = OVERVIEW_FIELDS.index('fps')
-    if 'value' in updates[i]:
-        v = fps_to_number(updates[i]['value'])
-        updates[i] = gr.update() if v is None else gr.update(value=v)
-    return updates
-
-
 # ---- Wiring ----------------------------------------------------------------------------------------------------------
 
-def wire_overview_sync(ov, canonical):
-    """Mirror <-> canonical bidirectional sync (animation_mode, max_frames, fps, diffusion_cadence) via user-input events
-    only, plus Seed random, Append timestring and the Performance options. The base parameters need no sync: the
-    Overview components are the canonical ones."""
-    for name in OVERVIEW_FIELDS:
-        if name == 'fps':
-            continue  # numeric Overview input <-> canonical slider: dedicated conversions below
-        # Overview -> canonical (programmatic update of the canonical component still fires its .change callbacks,
-        # so the existing animation_mode / sampler / fps visibility handlers keep working).
-        ov[name].input(fn=lambda v: v, inputs=ov[name], outputs=canonical[name], show_progress='hidden')
-        # canonical -> Overview
-        canonical[name].input(fn=lambda v: v, inputs=canonical[name], outputs=ov[name], show_progress='hidden')
-
-    # FPS: integer input (typed) -> canonical slider; the slider (user input) -> clamped integer. Empty/invalid input is
-    # ignored; on Enter the field snaps to the valid clamped integer.
-    ov['fps'].input(fn=number_to_canonical_fps, inputs=ov['fps'], outputs=canonical['fps'], show_progress='hidden')
-    ov['fps'].submit(fn=normalize_fps_input, inputs=[ov['fps'], canonical['fps']], outputs=ov['fps'], show_progress='hidden')
-    canonical['fps'].input(fn=fps_to_number_update, inputs=canonical['fps'], outputs=ov['fps'], show_progress='hidden')
+def wire_overview_controls(ov):
+    """Overview-only controls: FPS normalization, Seed random, Append timestring and the Performance options. The base
+    parameters themselves need no wiring: the Overview components are the canonical ones."""
+    # FPS: on Enter snap to a clamped integer; empty or invalid input is reset to the default. (gr.Number has no blur
+    # event; Generate and the video tools additionally normalize server-side via args.normalize_fps.)
+    ov['fps'].submit(fn=fps_field_value, inputs=ov['fps'], outputs=ov['fps'], show_progress='hidden')
 
     ov['seed_random_btn'].click(fn=random_seed, inputs=[], outputs=ov['seed'], show_progress='hidden')
     ov['append_timestring_btn'].click(fn=append_timestring, inputs=ov['batch_name'], outputs=ov['batch_name'], show_progress='hidden')
@@ -299,10 +233,7 @@ def wire_overview_sync(ov, canonical):
                                    outputs=ov['conditioning_cache'], show_progress='hidden')
 
 
-def sync_initial_values(ov, canonical):
-    """After the initial settings load wrote canonical ``.value`` directly, refresh the mirrors' initial values.
-    (The Overview-owned canonical components were written directly and need nothing.)"""
-    for name in OVERVIEW_FIELDS:
-        ov[name].value = fps_to_number(canonical[name].value) if name == 'fps' else canonical[name].value
+def refresh_performance_options(ov):
+    """Performance options live in Forge options, not in settings: re-read them after the startup settings load."""
     ov['async_png'].value = _get_async_png_option()
     ov['conditioning_cache'].value = _get_conditioning_cache_option()

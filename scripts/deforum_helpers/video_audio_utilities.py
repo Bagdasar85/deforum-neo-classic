@@ -417,6 +417,8 @@ def get_manual_frame_to_vid_output_path(input_path):
     return output_path
 
 def direct_stitch_vid_from_frames(image_path, fps, add_soundtrack, audio_path):
+    from .args import normalize_fps  # canonical FPS (Overview) may be empty/out of range: never pass it on unvalidated
+    fps = normalize_fps(fps)
     f_location, f_crf, f_preset = get_ffmpeg_params()
     matching_files = glob.glob(re.sub(r'%\d*d', '*', image_path))
     min_id = None

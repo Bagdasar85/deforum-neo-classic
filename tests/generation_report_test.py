@@ -806,9 +806,10 @@ def test_canonical_base_parameters_have_exactly_one_component(ui_facts):
     counts = ui_facts["label_counts"]
     for label in ("Sampler", "Scheduler", "Steps", "Width", "Height", "Seed", "Batch name", "Restore faces", "Tiling"):
         assert counts[label] == 1, label
-    for label in ("Animation mode", "Max frames", "FPS", "Cadence"):  # canonical + Overview mirror
-        assert counts[label] == 2, label
-    assert ui_facts["overview_fields"] == ["animation_mode", "max_frames", "fps", "diffusion_cadence"]
+    for label in ("Animation mode", "Max frames", "FPS", "Cadence"):  # canonical on Overview only (OVERVIEW-CANONICAL-001)
+        assert counts[label] == 1, label
+    assert ui_facts["canonical_overview_fields"][:11] == ["sampler", "scheduler", "steps", "W", "H", "seed", "batch_name",
+                                                         "animation_mode", "max_frames", "fps", "diffusion_cadence"]
     assert all(ui_facts["canonical_overview_in_generate"].values())
     assert ui_facts["duplicate_elem_ids"] == []
 
@@ -816,19 +817,75 @@ def test_canonical_base_parameters_have_exactly_one_component(ui_facts):
 def test_generate_and_load_wiring_after_consolidation(ui_facts):
     assert ui_facts["generate_input_count"] == [ui_facts["component_names_count"] + 2]
     assert ui_facts["generate_output_count"] == [4]
-    # settings components + 4 mirrors + error dialog (the 6 former Run duplicates no longer fan out)
-    assert ui_facts["load_all_outputs"] == [ui_facts["settings_names_count"] + 4 + 1]
+    # settings components + error dialog only: no mirror outputs / loader fan-out
+    assert ui_facts["load_all_outputs"] == [ui_facts["settings_names_count"] + 1]
     assert ui_facts["load_all_io_counts"][0][1] == ui_facts["load_all_outputs"][0]
     assert ui_facts["handler_arity_ok"] == {"load_all": True, "paste": True, "load_video": True}
     assert ui_facts["failed_load_untouched"] and ui_facts["failed_load_error_shown"] and ui_facts["failed_load_len"]
 
 
-def test_mirror_sync_only_covers_four_mirrors(ui_facts):
+def test_no_mirror_infrastructure_left(ui_facts):
+    assert ui_facts["mirror_api_removed"] is True
+    # Only the Performance options still use Overview .input callbacks; FPS has a single submit normalizer.
     overview_inputs = [e for e in ui_facts["input_event_targets"] if e.startswith("deforum_overview_")]
-    assert overview_inputs == ["deforum_overview_animation_mode", "deforum_overview_async_png", "deforum_overview_conditioning_cache",
-                               "deforum_overview_diffusion_cadence", "deforum_overview_fps", "deforum_overview_max_frames"]
-    assert ui_facts["updates_from"] == [[1, True], [None, False], [24, True], [5, True]]
-    assert ui_facts["updates_from_mismatch_len"] == 4
+    assert overview_inputs == ["deforum_overview_async_png", "deforum_overview_conditioning_cache"]
+    assert ui_facts["fps_events"] == [["change", "Make GIF"], ["submit", "FPS"]]
+    assert ui_facts["fps_submit_io"] == [[True, True]]
+    assert ui_facts["dangling_refs"] == [] and ui_facts["duplicate_outputs"] == [] and ui_facts["duplicate_elem_ids"] == []
+
+
+def test_canonical_overview_components_and_keyframes_output_cleanup(ui_facts):
+    assert all(ui_facts["canonical_elem_ids"].values())  # exactly one component per preserved Overview elem_id
+    for name in ("animation_mode", "max_frames", "fps", "diffusion_cadence"):
+        assert ui_facts["canonical_paths"][name][-2:] == ["Overview", "row"], name
+    assert ui_facts["keyframes_has_base_params"] == [] and ui_facts["output_has_fps"] is False
+    fps = ui_facts["fps_component"]
+    assert (fps["type"], fps["precision"], fps["min"], fps["max"], fps["value"]) == ("number", 0, 1, 240, 60)
+    assert ui_facts["am_component"]["type"] == "radio"
+    assert ui_facts["am_component"]["choices"] == ["2D", "3D", "Video Input", "Interpolation", "Wan Video"]
+
+
+def test_border_mode_is_dropdown_in_keyframes_motion(ui_facts):
+    assert ui_facts["canonical_paths"]["border"][-4:-1] == ["Keyframes", "motion_noise_etc", "Motion"]
+    border = ui_facts["border"]
+    assert border["type"] == "dropdown" and border["label"] == "Border mode"
+    assert [c[0] for c in border["choices"]] == ["replicate", "wrap"]
+    assert ui_facts["border_always_visible"] is True  # no animation-mode handler targets Border (unchanged from 1.026)
+    assert ui_facts["save_inputs_contain"] == [True] * 5
+
+
+def test_fps_normalization_and_consumers(ui_facts):
+    assert ui_facts["normalize_fps"] == [60, 60, 60, 60, 60, 1, 1, 1, 24, 240, 240]
+    assert ui_facts["normalize_fps_fallback"] == [24, 60, 5]
+    assert ui_facts["fps_submit_values"] == [60, 60, 1, 240, 25, 60, 30]
+    assert ui_facts["fps_in_generate_inputs"] == 1
+    consumers = ui_facts["fps_consumers"]
+    for fn in ("direct_stitch_vid_from_frames", "upload_pics_to_interpolate", "wan_generate_wrapper", "save_settings", "change_gif_button_visibility"):
+        assert fn in consumers, fn
+    assert ui_facts["wan_inputs_canonical"] == [[True, True, True, True]]
+
+
+def test_fps_loading_every_path_and_failed_load(ui_facts):
+    expected = {"float": 24, "high": 240, "zero": 1, "none": 60, "text": 60, "legacy30": 30, "str": 48}
+    for case, value in expected.items():
+        assert ui_facts["fps_loaded"][case] == {"load_all": value, "paste": value, "load_video": value, "startup": value}, case
+    assert ui_facts["fps_missing_key"] == {"load_all": 60, "load_video": 60}
+    assert ui_facts["failed_fps"] == {k: {"__type__": "update"} for k in ("load_all", "paste", "load_video")}
+    # FPS occurs exactly once in every loader's output list (Load Video Settings lost its redundant Overview output).
+    assert ui_facts["fps_in_outputs"] == {"load_all": [1], "load_video": [1], "paste": [1]}
+    assert ui_facts["load_video_io"] == [[ui_facts["video_names_count"] + 1, ui_facts["video_names_count"] + 1]]
+
+
+def test_settings_roundtrip_and_mode_visibility(ui_facts):
+    assert ui_facts["roundtrip_values"] == {"animation_mode": "3D", "max_frames": 77, "fps": 25, "diffusion_cadence": 4, "border": "wrap"}
+    assert ui_facts["video_roundtrip_fps"] == 25
+    assert ui_facts["am_load_outputs"] == {"load_all": [1], "paste": [1]}  # loaders write the canonical radio -> .change handlers fire
+    assert ui_facts["am_dep_outputs_exist"] is True and ui_facts["am_unnamed_outputs"] == []
+    vis = ui_facts["mode_visibility"]
+    assert vis["2D"]["max_frames"] == vis["3D"]["max_frames"] == [True]
+    assert vis["Video Input"] == {"max_frames": [False], "diffusion_cadence": [False], "guided_images_accord": [False]}
+    assert vis["Interpolation"]["max_frames"] == [True] and vis["Interpolation"]["diffusion_cadence"] == [False]
+    assert vis["Wan Video"]["max_frames"] == [True] and vis["Wan Video"]["diffusion_cadence"] == [True]
 
 
 def test_random_seed_and_append_timestring(ui_facts):
@@ -855,5 +912,5 @@ def test_eta_schedules_live_in_keyframes_sampler_with_conditional_visibility(ui_
         assert "Batch, Resume & Extras" in path, name
 
 
-def test_version_is_1_026():
-    assert (REPO / "VERSION").read_text(encoding="utf-8").strip() == "1.026"
+def test_version_is_1_027():
+    assert (REPO / "VERSION").read_text(encoding="utf-8").strip() == "1.027"

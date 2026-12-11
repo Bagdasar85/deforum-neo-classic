@@ -77,10 +77,10 @@ def DeforumAnimArgs():
         },
         "border": {
             "label": "Border mode",
-            "type": "radio",
+            "type": "dropdown",
             "choices": ['replicate', 'wrap'],
             "value": "replicate",
-            "info": "controls pixel generation method for images smaller than the frame. hover on the options to see more info"
+            "info": "controls pixel generation method for images smaller than the frame"
         },
         "angle": {
             "label": "Angle",
@@ -1464,6 +1464,19 @@ def DeforumOutputArgs():
     }
 
 
+FPS_MIN, FPS_MAX, FPS_DEFAULT = 1, 240, 60
+
+
+def normalize_fps(value, fallback=FPS_DEFAULT):
+    """Canonical FPS value -> integer clamped to FPS_MIN..FPS_MAX. Empty/invalid input (None, '', NaN, text) falls back to
+    ``fallback`` and then to FPS_DEFAULT, so no consumer ever receives a non-integer FPS."""
+    for candidate in (value, fallback, FPS_DEFAULT):
+        try:
+            return min(FPS_MAX, max(FPS_MIN, int(round(float(candidate)))))
+        except (TypeError, ValueError, OverflowError):
+            continue
+
+
 def get_component_names():
     # Re-enable Wan components (UI level, imports still isolated)
     return ['override_settings_with_file', 'custom_settings_file', *DeforumAnimArgs().keys(), 'animation_prompts',
@@ -1503,6 +1516,7 @@ def process_args(args_dict_main, run_id):
     if override_settings_with_file:
         args_loaded_ok = load_args(args_dict_main, args, anim_args, parseq_args, loop_args, controlnet_args, freeu_args,
                                    kohya_hrfix_args, video_args, custom_settings_file, root, run_id)
+    video_args.fps = normalize_fps(video_args.fps)  # empty/invalid/out-of-range FPS never reaches the render or video steps
 
     positive_prompts = args_dict_main['animation_prompts_positive']
     negative_prompts = args_dict_main['animation_prompts_negative']

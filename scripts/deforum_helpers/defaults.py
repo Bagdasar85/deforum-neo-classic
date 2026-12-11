@@ -262,7 +262,7 @@ def get_frame_interpolation_info_html():
                 <li>Frame Interpolation will *not* run if any of the following are enabled: 'Store frames in ram' / 'Skip video for run all'.</li>
                 <li>Audio (if provided) will *not* be transferred to the interpolated video if Slow-Mo is enabled.</li>
                 <li>'add_soundtrack' and 'soundtrack_path' aren't being honoured in "Interpolate an existing video" mode. Original vid audio will be used instead with the same slow-mo rules above.</li>
-                <li>In "Interpolate existing pics" mode, FPS is determined *only* by output FPS slider. Audio will be added if requested even with slow-mo "enabled", as it does *nothing* in this mode.</li>
+                <li>In "Interpolate existing pics" mode, FPS is determined *only* by the FPS setting on the Overview tab. Audio will be added if requested even with slow-mo "enabled", as it does *nothing* in this mode.</li>
             </ul>
         </p>
         """

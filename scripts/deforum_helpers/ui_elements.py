@@ -67,12 +67,7 @@ def create_row(args, *attrs):
 def get_tab_keyframes(d, da, dloopArgs):
     components = {}
     with gr.TabItem("Keyframes"):  # TODO make a some sort of the original dictionary parsing
-        with FormRow():
-            with FormColumn(scale=2):
-                animation_mode = create_gr_elem(da.animation_mode)
-            with FormColumn(scale=1, min_width=180):
-                border = create_gr_elem(da.border)
-        diffusion_cadence, max_frames = create_row(da, 'diffusion_cadence', 'max_frames')
+        # Animation mode, Max frames and Cadence are canonical on the Overview tab (see ui_overview).
         # GUIDED IMAGES ACCORD
         with gr.Accordion('Guided Images', open=False, elem_id='guided_images_accord') as guided_images_accord:
             # GUIDED IMAGES INFO ACCORD
@@ -136,6 +131,8 @@ def get_tab_keyframes(d, da, dloopArgs):
         # MOTION INNER TAB
         with gr.Tabs(elem_id='motion_noise_etc'):
             with gr.TabItem("Motion", elem_id='deforum_kf_motion_tab') as motion_tab:
+                with FormRow(elem_id='deforum_kf_border_row'):
+                    border = create_gr_elem(da.border)  # was on top of Keyframes; same parameter, always visible
                 with FormColumn() as only_2d_motion_column:
                     with FormRow(variant="compact"):
                         zoom = create_gr_elem(da.zoom)
@@ -575,7 +572,7 @@ or download a VACE model for seamless transitions."""
 
 🔧 SETUP REQUIRED:
 1. 📝 Go to the **Prompts tab** and configure your animation prompts
-2. 🎬 Set your desired FPS in the **Output tab**
+2. 🎬 Set your desired FPS in the **Overview tab**
 3. 🎯 Optionally configure seeds in **Keyframes → Seed & SubSeed tab**
 4. 🎬 Click **Generate Wan Video** again
 
@@ -1077,7 +1074,7 @@ def get_tab_wan(dw: SimpleNamespace, wrap_in_tab=True):
             - **🎬 Movement:** Uses same movement schedules as normal Deforum renders
             - **🎲 Seed & CFG:** Uses Deforum's seed and CFG schedules
             - **💪 Strength:** Uses Deforum's strength schedule for I2V continuity
-            - **🎬 FPS:** Uses Output tab FPS setting
+            - **🎬 FPS:** Uses the Overview tab FPS setting
             
             **Movement Integration:**
             - ✅ Translation X/Y/Z, Rotation 3D X/Y/Z, Zoom schedules
@@ -1340,7 +1337,7 @@ def get_tab_wan(dw: SimpleNamespace, wrap_in_tab=True):
                 - Example: `0:(7.5), 120:(10.0)` - moderate adherence at start, stronger later
                 
                 ### FPS Integration
-                - Wan uses the **FPS setting** from the Output tab
+                - Wan uses the **FPS setting** from the Overview tab
                 - No separate FPS slider needed - one setting controls everything
                 - Ensures video timing matches your intended frame rate
                 
@@ -1497,7 +1494,7 @@ def get_tab_wan(dw: SimpleNamespace, wrap_in_tab=True):
                 }
                 ```
                 
-                #### Step 2: Set FPS (Output Tab)
+                #### Step 2: Set FPS (Overview Tab)
                 - Choose your desired FPS (e.g., 30 or 60)
                 - This affects both timing and video quality
                 
@@ -1738,12 +1735,12 @@ def get_tab_hybrid(da):
     return {k: v for k, v in {**locals(), **vars()}.items()}
 
 
-def get_tab_output(da, dv):
+def get_tab_output(da, dv, fps):
+    """``fps`` is the canonical FPS component owned by the Overview tab (consumed by the Frames to Video and Frame
+    Interpolation tools below); it is not created here."""
     with gr.TabItem("Output", elem_id='output_tab'):
         # VID OUTPUT ACCORD
         with gr.Accordion('Video Output Settings', open=True):
-            with FormRow() as fps_out_format_row:
-                fps = create_gr_elem(dv.fps)
             with FormColumn():
                 with FormRow() as soundtrack_row:
                     add_soundtrack = create_gr_elem(dv.add_soundtrack)

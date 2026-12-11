@@ -90,7 +90,7 @@ def handle_change_functions(l_vars):
     for output in hybrid_comp_mask_type_outputs:
         l_vars['hybrid_comp_mask_type'].change(fn=hide_if_none, inputs=l_vars['hybrid_comp_mask_type'], outputs=output)
     # End of hybrid related
-    skip_video_creation_outputs = [l_vars['fps_out_format_row'], l_vars['soundtrack_row'], l_vars['store_frames_in_ram'], l_vars['make_gif'], l_vars['r_upscale_row'],
+    skip_video_creation_outputs = [l_vars['soundtrack_row'], l_vars['store_frames_in_ram'], l_vars['make_gif'], l_vars['r_upscale_row'],
                                    l_vars['delete_imgs'], l_vars['delete_input_frames']]
     for output in skip_video_creation_outputs:
         l_vars['skip_video_creation'].change(fn=change_visibility_from_skip_video, inputs=l_vars['skip_video_creation'], outputs=output)
@@ -128,6 +128,8 @@ def upload_pics_to_interpolate(pic_list, engine, x_am, sl_enabled, sl_am, keep_i
         return print("All uploaded pics need to be of the same Width and Height / resolution.")
 
     resolution = pic_sizes[0]
+    from .args import normalize_fps  # canonical FPS (Overview) may be empty/out of range: never pass it on unvalidated
+    fps = normalize_fps(fps)
 
     process_interp_pics_upload_logic(pic_list, engine, x_am, sl_enabled, sl_am, keep_imgs, f_location, f_crf, f_preset, fps, f_models_path, resolution, add_audio, audio_track)
 

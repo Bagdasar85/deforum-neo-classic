@@ -50,7 +50,7 @@ VACE models can generate pure text-to-video content by using blank frame transfo
    }
    ```
 
-2. **Set FPS** (Output tab): Choose your desired FPS (e.g., 30 or 60)
+2. **Set FPS** (Overview tab): Choose your desired FPS (e.g., 30 or 60)
 
 3. **Choose Model** (Wan Video tab): Select VACE model for best results
 
@@ -150,7 +150,7 @@ Before VACE models, Wan 2.1 used separate models for text-to-video and image-to-
 Wan uses these settings from other Deforum tabs:
 
 - **📝 Prompts**: From Prompts tab
-- **🎬 FPS**: From Output tab (no separate Wan FPS needed)
+- **🎬 FPS**: From Overview tab (no separate Wan FPS needed)
 - **🎲 Seed**: From Keyframes → Seed & SubSeed tab  
 - **💪 Strength**: From Keyframes → Strength tab (for I2V chaining)
 - **⏱️ Duration**: Auto-calculated from prompt timing
@@ -240,7 +240,7 @@ huggingface-cli download Wan-AI/Wan2.1-T2V-1.3B --local-dir models/wan
 
 **Generation fails:**
 1. Verify prompts in Prompts tab
-2. Check FPS setting in Output tab
+2. Check FPS setting in Overview tab
 3. Ensure models are downloaded
 4. Check console for detailed errors
 

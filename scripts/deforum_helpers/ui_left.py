@@ -62,8 +62,8 @@ For now, you can test model discovery is working.
 
 💡 Next steps:
 1. Ensure your prompts are configured in the Prompts tab
-2. Set your desired FPS in the Output tab  
-3. Choose animation mode 'Wan Video' in the Keyframes tab
+2. Set your desired FPS in the Overview tab
+3. Choose animation mode 'Wan Video' in the Overview tab
 4. Click the main Generate button in Deforum
 
 📁 Models found in: {models[0]['path']}"""
@@ -143,15 +143,14 @@ def setup_deforum_left_side_ui():
     with gr.Blocks():
         with gr.Tabs(elem_id='deforum_main_tabs'):
             # Overview tab (first/default). It owns the canonical base parameters (sampler, scheduler, steps, W, H,
-            # seed, batch_name and the Batch/Resume/Extras controls); animation_mode, max_frames, fps and
-            # diffusion_cadence are only mirrors of the Keyframes/Output components (see ui_overview).
+            # animation_mode, max_frames, fps, diffusion_cadence, seed, batch_name and the Batch/Resume/Extras controls).
             overview = build_overview_tab(d, da, dv)
             # Get main tab contents:
             tab_keyframes_params = get_tab_keyframes(d, da, dloopArgs)  # Keyframes tab
             tab_prompts_params = get_tab_prompts(da)  # Prompts tab
             tab_init_params = get_tab_init(d, da, dp)  # Init tab
             controlnet_dict = setup_controlnet_ui()  # ControlNet tab
-            tab_output_params = get_tab_output(da, dv)  # Output tab
+            tab_output_params = get_tab_output(da, dv, overview['fps'])  # Output tab (FPS is canonical on Overview)
             # Advanced contains the specialized tools; Wan imports stay isolated.
             from .ui_elements import get_tab_advanced
             tab_advanced_params = get_tab_advanced(d, da, dp, dw, dfu, dku)  # Advanced tab
