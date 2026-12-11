@@ -250,6 +250,7 @@ def run_deforum(*args):
         cond_cache = None
         cond_enabled = None
         job_failure = None
+        writer_problem = None  # shutdown unconfirmed / raised (actionable message)
         drain_failed = False  # accepted PNG writes could not be confirmed published (timeout / writer error)
         writer_confirmed = True  # no PNG writer -> no background writes; with a writer only a True shutdown() confirms it
         try:  # dispatch to appropriate renderer
@@ -342,8 +343,10 @@ def run_deforum(*args):
                     if png_writer.shutdown(PNG_WRITER_DRAIN_TIMEOUT):
                         writer_confirmed = True
                     else:
+                        writer_problem = "PNG writer threads did not stop in time"
                         print(f"{ORANGE}WARNING:{RESET_COLOR} PNG writer threads did not stop in time.")
                 except Exception as shutdown_error:
+                    writer_problem = f"PNG writer shutdown failed: {shutdown_error}"
                     print(f"{ORANGE}WARNING:{RESET_COLOR} PNG writer shutdown failed: {shutdown_error}")
             shared.total_tqdm = tqdm_backup
             # reset shared.opts.data vals to what they were before we started the animation. Else they will stick to the last value - it actually updates webui settings (config.json)
@@ -353,6 +356,13 @@ def run_deforum(*args):
             shared.opts.data["eta_ddim"] = root.initial_ddim_eta
             shared.opts.data["eta_ancestral"] = root.initial_ancestral_eta
 
+        # One writer-safety condition for every finalization path (normal, interrupted, failed).
+        writer_safe = writer_confirmed and not drain_failed and (png_writer is None or not png_writer.has_errors())
+        if not writer_safe and job_failure is None:
+            # Never report Completed / Interrupted when no background write can be proven finished: Failed, artifacts untouched.
+            detail = writer_problem or "PNG writer reported write errors"
+            job_failure = RuntimeError(f"{detail}; existing frames were left untouched and no video was created. Check disk space and permissions, then rerun with Resume.")
+            print(f"{ORANGE}WARNING:{RESET_COLOR} {job_failure}")
         cond_report = conditioning_cache_snapshot(cond_enabled, cond_cache)
         async_writer_used = png_writer is not None  # actual per-job state: an AsyncPngWriter instance was created
         # Captured right after the renderer returned: an orderly user stop (a genuine failure never counts as one).
@@ -361,7 +371,6 @@ def run_deforum(*args):
             # Returned after the finally block so the PNG writer has been drained/shut down and its stats are complete.
             # A usable partial result is preserved first: only when the writer is provably down and error free.
             timing.stop('render_loop')
-            writer_safe = writer_confirmed and not drain_failed and (png_writer is None or not png_writer.has_errors())
             salvage = _salvage_failed_video(args, root, anim_args, video_args, writer_safe, timing)
             _close_pipeline(p)  # attempted on failure too; never masks job_failure
             salvaged = salvage is not None and salvage.created

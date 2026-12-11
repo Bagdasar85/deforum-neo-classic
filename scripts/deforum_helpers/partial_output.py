@@ -24,6 +24,7 @@ No Forge imports: pure Python so it can be unit-tested without a Forge installat
 
 import os
 import re
+import tempfile
 from dataclasses import dataclass
 
 
@@ -89,9 +90,13 @@ def stitch_base_video(stitch_fn, outdir, timestring, mp4_path, **stitch_kwargs):
     result = StitchResult(sequence=sequence)
     if sequence.count < 1:
         return result
-    tmp_path = os.path.join(outdir, f"{timestring}_partial_tmp.mp4")
     result.attempted = True
+    tmp_path = None
     try:
+        # Unique, exclusively created file owned by this attempt, in the destination folder (same filesystem -> atomic
+        # os.replace). The .mp4 suffix keeps FFmpeg's muxer detection; its ".temp.mp4" audio/subtitle sidecars derive from it.
+        fd, tmp_path = tempfile.mkstemp(prefix=f".{timestring}_partial_", suffix=".mp4", dir=outdir)
+        os.close(fd)  # Windows: FFmpeg must be able to open the path itself
         # -frames:v is a frame *count*, not an ending index; -start_number is the actual first index.
         stitch_fn(outmp4_path=tmp_path, stitch_from_frame=sequence.start, stitch_to_frame=sequence.count, **stitch_kwargs)
         if not os.path.isfile(tmp_path) or os.path.getsize(tmp_path) <= 0:
@@ -102,7 +107,7 @@ def stitch_base_video(stitch_fn, outdir, timestring, mp4_path, **stitch_kwargs):
     except Exception as exc:
         result.error = exc
     finally:
-        for leftover in (tmp_path, tmp_path + ".temp.mp4"):
+        for leftover in ((tmp_path, tmp_path + ".temp.mp4") if tmp_path else ()):  # only files of this attempt
             try:
                 if os.path.isfile(leftover):
                     os.remove(leftover)
