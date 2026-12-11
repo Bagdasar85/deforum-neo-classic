@@ -26,6 +26,7 @@ from .args import DeforumArgs, DeforumAnimArgs, DeforumOutputArgs, ParseqArgs, L
 from .defaults import mask_fill_choices, get_camera_shake_list
 from .deforum_controlnet import controlnet_component_names
 from .deprecation_utils import handle_deprecated_settings
+from .wan_options import require_animation_mode
 from .general_utils import get_deforum_version, clean_gradio_path_strings
 
 
@@ -100,7 +101,7 @@ def resolve_shifter_output_root(value):
     return path
 
 
-def load_args(args_dict_main, args, anim_args, parseq_args, loop_args, controlnet_args, freeu_args, kohya_hrfix_args, video_args, custom_settings_file, root, run_id):
+def load_args(args_dict_main, args, anim_args, parseq_args, loop_args, controlnet_args, freeu_args, kohya_hrfix_args, video_args, custom_settings_file, root, run_id, wan_args):
     custom_settings_file = custom_settings_file[run_id]
     set_batch_shifter_output_root(_UNSET)
     print(f"reading custom settings from {custom_settings_file.name}")
@@ -113,7 +114,11 @@ def load_args(args_dict_main, args, anim_args, parseq_args, loop_args, controlne
         except:
             return False
         handle_deprecated_settings(jdata)
+        require_animation_mode(jdata.get("animation_mode", anim_args.animation_mode))
         set_batch_shifter_output_root(jdata.get(SHIFTER_OUTPUT_ROOT_KEY))
+        for name in vars(wan_args):
+            if name in jdata:
+                setattr(wan_args, name, jdata[name])
         root.animation_prompts = jdata.get("prompts", root.animation_prompts)
         if "animation_prompts_positive" in jdata:
             args_dict_main['animation_prompts_positive'] = jdata["animation_prompts_positive"]
@@ -143,8 +148,10 @@ def save_settings_from_animation_run(args, anim_args, parseq_args, loop_args, co
     existed_before = os.path.exists(settings_filename)
     with open(settings_filename, "w+", encoding="utf-8") as f:
         s = {}
-        # Include all argument dictionaries, including wan_args if provided
+        # Preserve Wan values on generation snapshots as well as explicit settings saves.
         dicts_to_merge = [args.__dict__, anim_args.__dict__, parseq_args.__dict__, loop_args.__dict__, controlnet_args.__dict__, freeu_args.__dict__, kohya_hrfix_args.__dict__, video_args.__dict__]
+        if wan_args is None:
+            wan_args = getattr(root, "wan_args", None)
         if wan_args is not None:
             dicts_to_merge.append(wan_args.__dict__)
         
@@ -309,6 +316,8 @@ def load_all_settings(*args, ui_launch=False, update_path=False, strict=False, *
             if 'animation_prompts' in jdata:
                 jdata['prompts'] = jdata['animation_prompts']
 
+    require_animation_mode(jdata.get("animation_mode"))
+
     # Optional field that has no UI component: remember it for the next Generate
     if not strict:
         set_pending_shifter_output_root(jdata.get(SHIFTER_OUTPUT_ROOT_KEY))
@@ -329,12 +338,12 @@ def load_all_settings(*args, ui_launch=False, update_path=False, strict=False, *
         elif key == 'fill' and isinstance(val, int):
             val = mask_fill_choices[val]
         elif key in {'reroll_blank_frames', 'noise_type'} and key not in jdata:
-            default_key_val = (DeforumArgs if key != 'noise_type' else DeforumAnimArgs)[key]
+            default_key_val = (DeforumArgs if key != 'noise_type' else DeforumAnimArgs)()[key]["value"]
             print(f"{key} not found in load file, using default value: {default_key_val}")
             val = default_key_val
         elif key in {'animation_prompts_positive', 'animation_prompts_negative'}:
             val = jdata.get(key, default_val)
-        elif key == 'animation_prompts':
+        elif key == 'animation_prompts' and 'prompts' in jdata:
             val = json.dumps(jdata['prompts'], ensure_ascii=False, indent=4)
         # Special handling for camera shake
         elif key == 'shake_name':
@@ -418,6 +427,7 @@ def load_video_settings(*args, strict=False, **kwargs):
                 raise ValueError('Settings must be a JSON object')
             handle_deprecated_settings(jdata)
         
+    require_animation_mode(jdata.get("animation_mode"))
     ret = []
 
     for key in data:

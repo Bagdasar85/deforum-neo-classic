@@ -2,6 +2,9 @@
 modules (MagicMock) and a few Forge-only Gradio keyword shims, then prints wiring facts as JSON on the last stdout line.
 This is NOT a Forge runtime: it verifies Gradio component/event wiring only."""
 import sys, os, json, functools, importlib.abc, importlib.machinery, re as _re, inspect as _inspect, traceback
+import tempfile
+import asyncio
+from pathlib import Path
 from unittest.mock import MagicMock
 from types import SimpleNamespace
 
@@ -10,10 +13,32 @@ sys.path[:0] = [ROOT, os.path.join(ROOT, "scripts")]
 STUB = ("rife", "film_interpolation", "deforum_extend", "modules", "lib_controlnet", "ldm_patched", "backend", "k_diffusion", "extensions_builtin")
 EXTRA = os.environ.get("HARNESS_EXTRA_STUBS", "")
 STUB = STUB + tuple(x for x in EXTRA.split(",") if x)
+WAN_SETTING = os.environ.get("HARNESS_WAN")
+WAN_ENABLED = WAN_SETTING == "on"
+WAN_STARTUP = os.environ.get("HARNESS_WAN_STARTUP") == "1"
+blocked_imports = []
+workspace = tempfile.TemporaryDirectory()
+startup_file = Path(workspace.name) / "deforum_settings.txt"
+if WAN_STARTUP:
+    startup_file.write_text('{"animation_mode":"Wan Video","max_frames":77}', encoding="utf-8")
+
+
+class UnexpectedOptionalImport(BaseException):
+    pass
+
+
+class FakeInitialModel:
+    pass
 
 
 class _Finder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
     def find_spec(self, name, path, target=None):
+        if not WAN_ENABLED and (name.split(".")[:2] == ["deforum_helpers", "wan"]
+                                or name.startswith("scripts.deforum_helpers.wan.")
+                                or name == "scripts.deforum_helpers.wan"
+                                or name.split(".")[0] in {"diffusers", "accelerate", "gdown"}):
+            blocked_imports.append(name)
+            raise UnexpectedOptionalImport(name)
         if name.split(".")[0] in STUB:
             return importlib.machinery.ModuleSpec(name, self, is_package=True)
 
@@ -21,6 +46,13 @@ class _Finder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
         m = MagicMock(); m.__name__ = spec.name; m.__path__ = []; m.__spec__ = spec
         if spec.name == "modules.shared":
             m.opts.data = {}; m.opts.outdir_img2img_samples = "out"
+            m.sd_model = FakeInitialModel()
+            if WAN_SETTING is not None:
+                m.opts.data["deforum_enable_experimental_wan"] = WAN_ENABLED
+        elif spec.name == "modules.paths_internal":
+            m.script_path = workspace.name
+        elif spec.name == "modules.sd_models":
+            m.FakeInitialModel = FakeInitialModel
         return m
 
     def exec_module(self, m):
@@ -30,6 +62,7 @@ class _Finder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
 sys.meta_path.insert(0, _Finder())
 
 import gradio as gr
+import modules.paths_internal
 
 
 def _tolerant(cls):  # Forge ships a patched Gradio that accepts extra keywords (open=, source=, ...); mimic by dropping them
@@ -127,6 +160,12 @@ try:
         return [d for d in cfg["dependencies"] if any(t[0] == cid for t in d["targets"])]
 
     gen = deps_for("deforum_generate")
+    result["wan_enabled"] = WAN_ENABLED
+    result["startup_animation_mode"] = ur_components["animation_mode"].value
+    result["startup_max_frames"] = ur_components["max_frames"].value
+    result["startup_rejected"] = interface.blocks[gen[0]["inputs"][1]].value
+    result["startup_error"] = interface.blocks[by_elem["deforum_error_dialog"][0]].value
+    result["startup_file"] = startup_file.read_text(encoding="utf-8") if WAN_STARTUP else None
     result["generate_output_count"] = [len(d["outputs"]) for d in gen]
     result["generate_output_elem_ids"] = [[comps[o]["props"].get("elem_id") for o in d["outputs"]] for d in gen][:1]
     result["generate_js"] = [d.get("js") for d in gen]
@@ -161,7 +200,26 @@ try:
         node = find(cfg["layout"], by_elem[eid][0])
         result[key] = [comps[c["id"]]["props"].get("label") for c in node.get("children", [])]
     # ---- OVERVIEW-CONSOLIDATION-001 facts -------------------------------------------------------------------------
-    from scripts.deforum_helpers.args import get_component_names, get_settings_component_names
+    from scripts.deforum_helpers.args import WanArgs, get_component_names, get_settings_component_names
+    from scripts.deforum_helpers.wan_options import WAN_OPTION_KEY, wan_enabled
+    from scripts.deforum_helpers import ui_settings
+    ui_settings.on_ui_settings()
+    option_index = next(i for i, call in enumerate(ur.opts.add_option.call_args_list) if call.args[0] == WAN_OPTION_KEY)
+    option = ui_settings.OptionInfo.call_args_list[option_index]
+    result["wan_registration"] = [option.args[0], option.args[1], option.kwargs["section"]]
+    result["wan_option"] = wan_enabled()
+    ur.opts.data[WAN_OPTION_KEY] = not WAN_ENABLED
+    result["wan_option_after_edit"] = wan_enabled()
+    if WAN_SETTING is None:
+        del ur.opts.data[WAN_OPTION_KEY]
+    else:
+        ur.opts.data[WAN_OPTION_KEY] = WAN_ENABLED
+    result["generate_inputs_ordered"] = gen[0]["inputs"][2:] == [ur_components[n]._id for n in get_component_names()]
+    result["wan_fields_visible"] = [n for n in WanArgs() if ur_components[n].visible]
+    wan_targets = {ur_components[n]._id for n in WanArgs()}
+    result["wan_events"] = [d["id"] for d in cfg["dependencies"]
+                            if any(cid in wan_targets or str(comps.get(cid, {}).get("props", {}).get("elem_id", "")).startswith("wan_")
+                                   for cid, _ in d["targets"])]
     from scripts.deforum_helpers import ui_overview as uo
     def label_count(label):
         return sum(1 for c in cfg["components"] if c["props"].get("label") == label and c["type"] != "tabitem")
@@ -276,7 +334,8 @@ try:
     # No dependency may reference a missing component or list the same output twice; nothing targets the old mirrors.
     # (Forge's FormRow/FormColumn are MagicMocks in this harness: only real integer block ids are checked.)
     refs = lambda d: [i for i in d["inputs"] + d["outputs"] + [t[0] for t in d["targets"]] if isinstance(i, int)]
-    result["dangling_refs"] = [d["id"] for d in cfg["dependencies"] if any(i not in interface.blocks for i in refs(d))]
+    known_ids = set(interface.blocks) | {interface._id}
+    result["dangling_refs"] = [d["id"] for d in cfg["dependencies"] if any(i not in known_ids for i in refs(d))]
     result["duplicate_outputs"] = [d["id"] for d in cfg["dependencies"] if len(d["outputs"]) != len(set(d["outputs"]))]
     result["fps_in_outputs"] = {k: [d["outputs"].count(ur_components["fps"]._id) for d in deps_for(e)] for k, e in
                                 (("load_all", "deforum_load_settings_btn"), ("load_video", "deforum_load_video_settings_btn"), ("paste", "deforum_paste_load_btn"))}
@@ -304,7 +363,7 @@ try:
     vis = {}
     names_by_id = {c._id: n for n, c in ur_components.items() if hasattr(c, "_id")}
     result["am_unnamed_outputs"] = sorted({str(o) for d in am_deps for o in d["outputs"] if o not in names_by_id})
-    for mode in ("2D", "3D", "Video Input", "Interpolation", "Wan Video"):
+    for mode, _ in ur_components["animation_mode"].choices:
         vis[mode] = {}
         for d in am_deps:
             vals = [mode if i == am_id else interface.blocks[i].value for i in d["inputs"]]
@@ -318,7 +377,7 @@ try:
     result["am_load_outputs"] = {k: [d["outputs"].count(am_id) for d in deps_for(e)] for k, e in
                                  (("load_all", "deforum_load_settings_btn"), ("paste", "deforum_paste_load_btn"))}
     # Settings round trip + legacy FPS values through every loader (real handlers / real loader functions).
-    tmp = tempfile.mkdtemp()
+    tmp = workspace.name
     def settings_file(name, payload):
         # Baseline loader quirk (not part of this PATCH): files lacking these keys (and prompts) hit a pre-existing error.
         payload = dict({"noise_type": "perlin", "reroll_blank_frames": "ignore", "prompts": {"0": "a"}}, **payload)
@@ -355,6 +414,64 @@ try:
     # Save Settings serializes the canonical components under the unchanged JSON keys.
     save_d = deps_for("deforum_save_settings_btn")[0]
     result["save_inputs_contain"] = [ur_components[n]._id in save_d["inputs"] for n in ov_names + ("border",)]
+    legacy = Path(tmp) / "legacy_wan.txt"
+    legacy.write_text(json.dumps({"animation_mode": "3D", "wan_seed": 473, "wan_qwen_model": "legacy-model",
+                                  "wan_fixed_strength": 0.42, "wan_auto_download": False}), encoding="utf-8")
+    loaded = deps_for("deforum_load_settings_btn")[0]
+    save_values = dict(zip(loaded["outputs"], interface.fns[loaded["id"]].fn(
+        str(legacy), *[interface.blocks[i].value for i in loaded["inputs"][1:]])))
+    saved = os.path.join(tmp, "saved.json")
+    interface.fns[save_d["id"]].fn(saved, *[
+        interface.blocks[i].preprocess(interface.blocks[i].postprocess(save_values[i]))
+        if not WAN_ENABLED and i in wan_targets else save_values.get(i, interface.blocks[i].value)
+        for i in save_d["inputs"][1:]])
+    with open(saved, encoding="utf-8") as file:
+        saved_data = json.load(file)
+    result["wan_roundtrip"] = {n: saved_data[n] for n in ("wan_seed", "wan_qwen_model", "wan_fixed_strength", "wan_auto_download")}
+    result["option_in_json"] = WAN_OPTION_KEY in saved_data or WAN_OPTION_KEY in get_component_names()
+    wan_path = settings_file("wan.txt", {"animation_mode": "Wan Video", "fps": 21})
+    result["wan_loads"] = {}
+    for elem in ("deforum_load_settings_btn", "deforum_paste_load_btn", "deforum_load_video_settings_btn"):
+        event = deps_for(elem)[0]
+        values = interface.fns[event["id"]].fn(wan_path, *[interface.blocks[i].value for i in event["inputs"][1:]])
+        result["wan_loads"][elem] = [all(value == gr.update() for value in values[:-1]), values[-1]]
+    result["startup_unblock"] = [[interface.fns[d["id"]].fn(error) for error in ("", "invalid settings")]
+                                 for d in cfg["dependencies"] if d["outputs"] == [gen[0]["inputs"][1]]]
+    if not WAN_ENABLED:
+        from modules.processing import StableDiffusionProcessingImg2Img
+        from modules.sd_models import forge_model_reload
+        from scripts import deforum_api
+
+        output_root = Path(tmp) / "rejected_outputs"
+        ur.opts.outdir_samples = str(output_root)
+        tracker = deforum_api.JobStatusTracker()
+        for label in ("direct", "file", "startup") if WAN_STARTUP else ("direct", "file"):
+            batch_id, (job_id,) = deforum_api.make_ids(1)
+            tracker.accept_job(batch_id, job_id, {}, None)
+            values = {name: ur_components[name].value for name in get_component_names()}
+            if label == "direct":
+                values["animation_mode"] = "Wan Video"
+            elif label == "file":
+                values.update(override_settings_with_file=True, custom_settings_file=[SimpleNamespace(name=wan_path)])
+            rejected = result["startup_rejected"] if label == "startup" else False
+            report = interface.fns[gen[0]["id"]].fn(batch_id, rejected, *values.values())[-1]
+            job = tracker.statuses[job_id]
+            result[label + "_generation"] = [job.status.value, job.message, job.outdir, report]
+
+        batch_id, job_ids = deforum_api.make_ids(2)
+        for job_id in job_ids:
+            tracker.accept_job(batch_id, job_id, {}, None)
+        deforum_api.run_deforum_batch(batch_id, job_ids, [SimpleNamespace(name=wan_path)] * 2, {WAN_OPTION_KEY: True})
+        result["api_generation"] = [[tracker.statuses[job_id].status.value, tracker.statuses[job_id].message,
+                                     tracker.statuses[job_id].outdir] for job_id in job_ids]
+        app = deforum_api.FastAPI()
+        deforum_api.deforum_simple_api(interface, app)
+        simple_run = next(route.endpoint for route in app.routes if route.path == "/deforum/run")
+        response = asyncio.run(simple_run('{"animation_mode":"Wan Video"}'))
+        result["simple_api_generation"] = [response.status_code, json.loads(response.body)["detail"]]
+        result["rejected_generation_side_effects"] = [output_root.exists(), forge_model_reload.called,
+                                                      StableDiffusionProcessingImg2Img.called]
+    result["blocked_imports"] = blocked_imports
     row_node = find(cfg["layout"], row)
     result["toolbar_children"] = [comps[c["id"]]["props"].get("elem_id") for c in row_node.get("children", [])]
     result["toolbar_count"] = len(by_elem["image_buttons_deforum"])

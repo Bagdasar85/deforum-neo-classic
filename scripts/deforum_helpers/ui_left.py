@@ -21,6 +21,7 @@ from .args import DeforumArgs, DeforumAnimArgs, ParseqArgs, DeforumOutputArgs, R
 from .deforum_controlnet import setup_controlnet_ui
 from .ui_overview import build_overview_tab, get_identity_html, CANONICAL_OVERVIEW_FIELDS
 from .ui_icons import TAB_ICONS, tab_icon_style
+from .wan_options import WAN_MODE, wan_enabled
 from .ui_elements import (get_tab_keyframes, get_tab_prompts, get_tab_init,
                           get_tab_output)
 
@@ -130,6 +131,9 @@ def setup_deforum_left_side_ui():
         return view
 
     d, da, dp, dv, dr, dfu, dku, dw, dloopArgs = set_arg_lists()
+    enable_wan = wan_enabled()
+    if not enable_wan:
+        da.animation_mode["choices"].remove(WAN_MODE)
     # Global identity row (above all tabs): product name + version on the left, "Show more info" on the right.
     with gr.Row(variant='compact', equal_height=True, elem_id='deforum_identity_row', elem_classes=['neo-identity-row']):
         gr.HTML(get_identity_html(), elem_id='deforum_identity_title', elem_classes=['neo-identity-title'])
@@ -153,17 +157,27 @@ def setup_deforum_left_side_ui():
             tab_output_params = get_tab_output(da, dv, overview['fps'])  # Output tab (FPS is canonical on Overview)
             # Advanced contains the specialized tools; Wan imports stay isolated.
             from .ui_elements import get_tab_advanced
-            tab_advanced_params = get_tab_advanced(d, da, dp, dw, dfu, dku)  # Advanced tab
+            tab_advanced_params = get_tab_advanced(d, da, dp, dw, dfu, dku, enable_wan)
             # add returned gradio elements from main tabs to locals()
             for key in CANONICAL_OVERVIEW_FIELDS:
                 locals()[key] = overview[key]
             for key, value in {**tab_keyframes_params, **tab_prompts_params, **tab_init_params, **controlnet_dict, **tab_output_params, **tab_advanced_params}.items():
                 locals()[key] = value
+    if not enable_wan:
+        # Preserve the callback slots and JSON values without starting any Wan UI code.
+        hidden_components = {"checkbox": gr.Checkbox, "number": gr.Number, "slider": gr.Number,
+                             "textbox": gr.Textbox, "dropdown": gr.Textbox}
+        for name, spec in vars(dw).items():
+            component = hidden_components[spec["type"]](label=spec["label"], value=spec["value"], visible=False)
+            component.do_not_save_to_config = True
+            locals()[name] = component
 
     # Gradio's Change functions - hiding and renaming elements based on other elements
     # Show more info is applied directly from the native checkbox state in style.css,
     # including the initial render; no server callback or delayed HTML style is needed.
     initial_visibility_rules = handle_change_functions(locals())
+    if not enable_wan:
+        return dict(locals())
 
     # Set up Wan Generate button if it exists - with better error handling
     if 'wan_generate_button' in locals() and 'wan_generation_status' in locals():

@@ -31,6 +31,7 @@ from .defaults import (get_guided_imgs_default_json, get_camera_shake_list, get_
                        get_samplers_list, get_schedulers_list)
 from .deforum_controlnet import controlnet_component_names
 from .general_utils import get_os, substitute_placeholders
+from .wan_options import WAN_MODE, require_animation_mode
 
 
 def RootArgs():
@@ -65,7 +66,7 @@ def DeforumAnimArgs():
         "animation_mode": {
             "label": "Animation mode",
             "type": "radio",
-            "choices": ['2D', '3D', 'Video Input', 'Interpolation', 'Wan Video'],
+            "choices": ['2D', '3D', 'Video Input', 'Interpolation', WAN_MODE],
             "value": "2D",
             "info": "control animation mode, will hide non relevant params upon change"
         },
@@ -1479,7 +1480,6 @@ def normalize_fps(value, fallback=FPS_DEFAULT):
 
 
 def get_component_names():
-    # Re-enable Wan components (UI level, imports still isolated)
     return ['override_settings_with_file', 'custom_settings_file', *DeforumAnimArgs().keys(), 'animation_prompts',
             'animation_prompts_positive', 'animation_prompts_negative',
             *DeforumArgs().keys(), *DeforumOutputArgs().keys(), *ParseqArgs().keys(), *LoopArgs().keys(),
@@ -1498,7 +1498,8 @@ def process_args(args_dict_main, run_id):
     from .settings import load_args, get_effective_shifter_output_root, resolve_shifter_output_root
     override_settings_with_file = args_dict_main['override_settings_with_file']
     custom_settings_file = args_dict_main['custom_settings_file']
-    p = args_dict_main['p']
+    if not override_settings_with_file:
+        require_animation_mode(args_dict_main['animation_mode'])
 
     root = SimpleNamespace(**RootArgs())
     args = SimpleNamespace(**{name: args_dict_main[name] for name in DeforumArgs()})
@@ -1508,7 +1509,8 @@ def process_args(args_dict_main, run_id):
     loop_args = SimpleNamespace(**{name: args_dict_main[name] for name in LoopArgs()})
     freeu_args = SimpleNamespace(**{name: args_dict_main[name] for name in FreeUArgs()})
     kohya_hrfix_args = SimpleNamespace(**{name: args_dict_main[name] for name in KohyaHRFixArgs()})
-    wan_args = SimpleNamespace(**{name: args_dict_main[name] for name in WanArgs()})
+    wan_args = SimpleNamespace(**{name: args_dict_main.get(name, spec["value"]) for name, spec in WanArgs().items()})
+    root.wan_args = wan_args
     controlnet_args = SimpleNamespace(**{name: args_dict_main[name] for name in controlnet_component_names()})
 
     root.animation_prompts = json.loads(args_dict_main['animation_prompts'])
@@ -1516,7 +1518,8 @@ def process_args(args_dict_main, run_id):
     args_loaded_ok = True
     if override_settings_with_file:
         args_loaded_ok = load_args(args_dict_main, args, anim_args, parseq_args, loop_args, controlnet_args, freeu_args,
-                                   kohya_hrfix_args, video_args, custom_settings_file, root, run_id)
+                                   kohya_hrfix_args, video_args, custom_settings_file, root, run_id, wan_args)
+        require_animation_mode(anim_args.animation_mode)
     video_args.fps = normalize_fps(video_args.fps)  # empty/invalid/out-of-range FPS never reaches the render or video steps
 
     positive_prompts = args_dict_main['animation_prompts_positive']
@@ -1548,9 +1551,9 @@ def process_args(args_dict_main, run_id):
     additional_substitutions = SimpleNamespace(date=time.strftime('%Y%m%d'), time=time.strftime('%H%M%S'))
     current_arg_list = [args, anim_args, video_args, parseq_args, root, additional_substitutions]
     # Optional shifter_output_root (from the loaded settings JSON): replaces the standard output root for this run only.
-    # Raises ValueError on an invalid/inaccessible path (no silent fallback). p.outpath_samples is left untouched.
+    # Raises ValueError on an invalid/inaccessible path (no silent fallback).
     shifter_output_root = resolve_shifter_output_root(get_effective_shifter_output_root(override_settings_with_file))
-    output_root = shifter_output_root if shifter_output_root else p.outpath_samples
+    output_root = shifter_output_root or args_dict_main['outpath_samples']
     if shifter_output_root:
         print(f"shifter_output_root active: {shifter_output_root}")
     full_base_folder_path = os.path.join(os.getcwd(), output_root)

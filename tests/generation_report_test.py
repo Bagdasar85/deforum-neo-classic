@@ -626,17 +626,26 @@ def test_close_failure_alone_is_a_failed_job(tmp_path, monkeypatch):
 
 # --------------------------------------------------------------------------- UI wiring + Copy action
 
-@pytest.fixture(scope="module")
-def ui_facts():
+def run_ui_harness(wan=None, startup=False):
     pytest.importorskip("gradio")
     env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
+    env.pop("HARNESS_WAN", None)
+    if wan is not None:
+        env["HARNESS_WAN"] = wan
+    env["HARNESS_WAN_STARTUP"] = "1" if startup else "0"
     proc = subprocess.run([sys.executable, str(REPO / "tests" / "ui_wiring_harness.py")], capture_output=True, text=True,
                           encoding="utf-8", env=env, timeout=300, cwd=str(REPO))
     lines = [l for l in proc.stdout.splitlines() if l.startswith("HARNESS_RESULT ")]
     assert lines, proc.stdout[-2000:] + proc.stderr[-2000:]
     facts = json.loads(lines[-1].split(" ", 1)[1])
     assert "error" not in facts, facts.get("error")
+    facts["startup_log"] = proc.stdout.split("HARNESS_RESULT ", 1)[0] + proc.stderr
     return facts
+
+
+@pytest.fixture(scope="module", params=[None, "on"], ids=["wan-default-off", "wan-on"])
+def ui_facts(request):
+    return run_ui_harness(request.param)
 
 
 def test_ui_no_duplicate_ids_and_single_settings_file(ui_facts):
@@ -784,7 +793,9 @@ def test_unknown_failure_details_are_escaped():
 
 def test_compact_navigation_and_show_info_default(ui_facts):
     assert ui_facts["main_tabs"] == ["Overview", "Keyframes", "Prompts", "Init", "ControlNet", "Output", "Advanced"]
-    assert ui_facts["advanced_tabs"] == ["FreeU", "Kohya HR Fix", "Hybrid Video", "Distribution", "Wan Video", "Camera Shakify", "Parseq"]
+    wan_tabs = ["Wan Video"] if ui_facts["wan_enabled"] else []
+    assert ui_facts["advanced_tabs"] == ["FreeU", "Kohya HR Fix", "Hybrid Video", "Distribution",
+                                        *wan_tabs, "Camera Shakify", "Parseq"]
     assert ui_facts["show_info_default"] is False
     assert ui_facts["show_info_excluded_from_ui_defaults"] is True
     defaults = json.loads((REPO / "scripts" / "default_settings.txt").read_text(encoding="utf-8"))
@@ -842,7 +853,8 @@ def test_canonical_overview_components_and_keyframes_output_cleanup(ui_facts):
     fps = ui_facts["fps_component"]
     assert (fps["type"], fps["precision"], fps["min"], fps["max"], fps["value"]) == ("number", 0, 1, 240, 60)
     assert ui_facts["am_component"]["type"] == "radio"
-    assert ui_facts["am_component"]["choices"] == ["2D", "3D", "Video Input", "Interpolation", "Wan Video"]
+    wan_modes = ["Wan Video"] if ui_facts["wan_enabled"] else []
+    assert ui_facts["am_component"]["choices"] == ["2D", "3D", "Video Input", "Interpolation", *wan_modes]
 
 
 def test_border_mode_is_dropdown_in_keyframes_motion(ui_facts):
@@ -860,9 +872,10 @@ def test_fps_normalization_and_consumers(ui_facts):
     assert ui_facts["fps_submit_values"] == [60, 60, 1, 240, 25, 60, 30]
     assert ui_facts["fps_in_generate_inputs"] == 1
     consumers = ui_facts["fps_consumers"]
-    for fn in ("direct_stitch_vid_from_frames", "upload_pics_to_interpolate", "wan_generate_wrapper", "save_settings", "change_gif_button_visibility"):
+    for fn in ("direct_stitch_vid_from_frames", "upload_pics_to_interpolate", "save_settings", "change_gif_button_visibility"):
         assert fn in consumers, fn
-    assert ui_facts["wan_inputs_canonical"] == [[True, True, True, True]]
+    assert ("wan_generate_wrapper" in consumers) is ui_facts["wan_enabled"]
+    assert ui_facts["wan_inputs_canonical"] == ([[True, True, True, True]] if ui_facts["wan_enabled"] else [])
 
 
 def test_fps_loading_every_path_and_failed_load(ui_facts):
@@ -885,7 +898,57 @@ def test_settings_roundtrip_and_mode_visibility(ui_facts):
     assert vis["2D"]["max_frames"] == vis["3D"]["max_frames"] == [True]
     assert vis["Video Input"] == {"max_frames": [False], "diffusion_cadence": [False], "guided_images_accord": [False]}
     assert vis["Interpolation"]["max_frames"] == [True] and vis["Interpolation"]["diffusion_cadence"] == [False]
-    assert vis["Wan Video"]["max_frames"] == [True] and vis["Wan Video"]["diffusion_cadence"] == [True]
+    if ui_facts["wan_enabled"]:
+        assert vis["Wan Video"]["max_frames"] == [True] and vis["Wan Video"]["diffusion_cadence"] == [True]
+    else:
+        assert "Wan Video" not in vis
+
+
+def test_wan_option_and_settings_contract(ui_facts):
+    enabled = ui_facts["wan_enabled"]
+    assert ui_facts["wan_option"] is enabled
+    assert ui_facts["wan_option_after_edit"] is enabled
+    assert ui_facts["wan_registration"] == [False, "Enable experimental Wan Video integration", ["deforum", "Deforum"]]
+    assert ui_facts["option_in_json"] is False
+    assert ui_facts["generate_inputs_ordered"] is True
+    assert ui_facts["component_names_count"] == 302
+    assert ui_facts["dangling_refs"] == []
+    assert bool(ui_facts["wan_fields_visible"]) is enabled
+    assert bool(ui_facts["wan_events"]) is enabled
+    assert ui_facts["blocked_imports"] == []
+    assert ui_facts["wan_roundtrip"] == {
+        "wan_seed": 473, "wan_qwen_model": "legacy-model", "wan_fixed_strength": 0.42, "wan_auto_download": False,
+    }
+    for unchanged, dialog in ui_facts["wan_loads"].values():
+        assert unchanged is not enabled
+        if enabled:
+            assert dialog == ""
+        else:
+            assert "Wan Video integration is disabled." in dialog
+    if not enabled:
+        for marker in ("Connecting Wan", "for Wan generation", "Movement schedule references set up",
+                       "WanModelValidator not available", "Flash Attention"):
+            assert marker not in ui_facts["startup_log"]
+        for key in ("direct_generation", "file_generation"):
+            status, message, outdir, report = ui_facts[key]
+            assert status == "FAILED" and outdir is None
+            assert "Wan Video integration is disabled." in message
+            assert "Wan Video integration is disabled." in report
+        assert ui_facts["api_generation"] == [ui_facts["direct_generation"][:3]] * 2
+        assert ui_facts["simple_api_generation"] == [400, ui_facts["direct_generation"][1]]
+        assert ui_facts["rejected_generation_side_effects"] == [False, False, False]
+
+
+def test_explicit_wan_off_rejects_startup_settings():
+    facts = run_ui_harness("off", startup=True)
+    assert facts["wan_option"] is False
+    assert facts["startup_animation_mode"] in ("2D", "3D", "Video Input", "Interpolation")
+    assert facts["startup_max_frames"] != 77
+    assert facts["startup_rejected"] is True
+    assert "Wan Video integration is disabled." in facts["startup_error"]
+    assert facts["startup_unblock"] == [[False, {"__type__": "update"}]] * 2
+    assert facts["startup_file"] == '{"animation_mode":"Wan Video","max_frames":77}'
+    assert "Wan Video integration is disabled." in facts["startup_generation"][-1]
 
 
 def test_random_seed_and_append_timestring(ui_facts):
@@ -913,5 +976,5 @@ def test_eta_schedules_live_in_keyframes_sampler_with_conditional_visibility(ui_
         assert "Batch, Resume & Extras" in path, name
 
 
-def test_version_is_1_030():
-    assert (REPO / "VERSION").read_text(encoding="utf-8").strip() == "1.030"
+def test_version_is_1_031():
+    assert (REPO / "VERSION").read_text(encoding="utf-8").strip() == "1.031"

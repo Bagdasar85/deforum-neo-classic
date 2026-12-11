@@ -33,8 +33,9 @@ from scripts.deforum_extend_paths import deforum_sys_extend
 import gradio as gr
 from deforum_helpers.args import (DeforumAnimArgs, DeforumArgs,
                                   DeforumOutputArgs, LoopArgs, ParseqArgs,
-                                  RootArgs, get_component_names)
+                                  RootArgs, WanArgs, get_component_names)
 from deforum_helpers.opts_overrider import A1111OptionsOverrider
+from deforum_helpers.wan_options import WAN_OPTION_KEY, WanDisabledError, require_animation_mode
 from fastapi import FastAPI, Response, status
 
 from modules.shared import cmd_opts, opts, state
@@ -55,7 +56,7 @@ def make_ids(job_count: int):
 
 
 def get_default_value(name:str):
-    allArgs = RootArgs() | DeforumAnimArgs() | DeforumArgs() | LoopArgs() | ParseqArgs() | DeforumOutputArgs()
+    allArgs = RootArgs() | DeforumAnimArgs() | DeforumArgs() | LoopArgs() | ParseqArgs() | DeforumOutputArgs() | WanArgs()
     if name in allArgs and isinstance(allArgs[name], dict):
         return allArgs[name].get("value", None)
     elif name in allArgs:
@@ -67,6 +68,8 @@ def get_default_value(name:str):
 def run_deforum_batch(batch_id: str, job_ids: [str], deforum_settings_files: List[Any], opts_overrides: Dict[str, Any] = None):
     log.info(f"Starting batch {batch_id} in thread {threading.get_ident()}.")
     try:
+        if opts_overrides and WAN_OPTION_KEY in opts_overrides:
+            opts_overrides = {key: value for key, value in opts_overrides.items() if key != WAN_OPTION_KEY}
         with A1111OptionsOverrider(opts_overrides):
 
             # Fill deforum args with default values.
@@ -155,10 +158,9 @@ def deforum_api(_: gr.Blocks, app: FastAPI):
         
         job_count = len(deforum_settings_tempfiles)
         [batch_id, job_ids] = make_ids(job_count)
-        apiState.submit_job(batch_id, job_ids, deforum_settings_tempfiles, batch.options_overrides)
-
         for idx, job_id in enumerate(job_ids):
             JobStatusTracker().accept_job(batch_id=batch_id, job_id=job_id, deforum_settings=deforum_settings_data[idx], options_overrides=batch.options_overrides)
+        apiState.submit_job(batch_id, job_ids, deforum_settings_tempfiles, batch.options_overrides)
 
         response.status_code = status.HTTP_202_ACCEPTED
         return {"message": "Job(s) accepted", "batch_id": batch_id, "job_ids": job_ids }
@@ -424,12 +426,14 @@ def deforum_simple_api(_: gr.Blocks, app: FastAPI):
         try:
             allowed_params = allowed_params.split(';')
             deforum_settings = json.loads(settings_json)
+            require_animation_mode(deforum_settings.get("animation_mode"))
             with open(os.path.join(pathlib.Path(__file__).parent.absolute(), 'default_settings.txt'), 'r', encoding='utf-8') as f:
                 default_settings = json.loads(f.read())
             for k, _ in default_settings.items():
                 if k in deforum_settings and k in allowed_params:
                     default_settings[k] = deforum_settings[k]
             deforum_settings = default_settings
+            require_animation_mode(deforum_settings.get("animation_mode"))
             run_id = uuid.uuid4().hex
             deforum_settings['batch_name'] = run_id
             deforum_settings = json.dumps(deforum_settings, indent=4, ensure_ascii=False)
@@ -443,6 +447,8 @@ def deforum_simple_api(_: gr.Blocks, app: FastAPI):
             outdir = os.path.join(os.getcwd(), opts.outdir_samples or opts.outdir_img2img_samples, str(run_id))
             run_deforum_batch(batch_id, job_ids, [SettingsWrapper(settings_file)], None)
             return JSONResponse(content={"outdir": outdir})
+        except WanDisabledError as exc:
+            return JSONResponse(status_code=400, content={"detail": str(exc)})
         except Exception as e:
             print(e)
             traceback.print_exc()

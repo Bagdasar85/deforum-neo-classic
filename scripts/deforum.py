@@ -39,6 +39,10 @@ def init_deforum():
     # import our on_ui_tabs and on_ui_settings functions from the respected files
     from deforum_helpers.ui_right import on_ui_tabs
     from deforum_helpers.ui_settings import on_ui_settings
+    from deforum_helpers.wan_options import wan_enabled
+
+    # Forge can reload extension scripts without unloading their helper modules.
+    wan_enabled.cache_clear()
 
     # trigger webui's extensions mechanism using our imported main functions -
     # first to create the actual deforum gui, then to make the deforum tab in webui's settings section

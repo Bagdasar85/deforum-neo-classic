@@ -28,6 +28,7 @@ import gradio as gr
 import os
 import traceback
 from .ui_error_dialog import settings_path_error, error_dialog_html
+from .wan_options import WanDisabledError
 from .ui_icons import RESULT_TOOL_ICONS, COPY_FLASH_ICONS, button_icon_style
 
 def on_ui_tabs():
@@ -37,6 +38,7 @@ def on_ui_tabs():
     with gr.Blocks(analytics_enabled=False) as deforum_interface:
         components = {}
         dummy_component = gr.Button(visible=False)
+        rejected_startup_settings = gr.State(False)
         with gr.Row(elem_id='deforum_progress_row', equal_height=False, variant='compact'):
             with gr.Column(scale=1, variant='panel'):
                 # setting the left side of the ui:
@@ -186,7 +188,7 @@ def on_ui_tabs():
                     # [gallery, resume_timestring, generation_info] + error html -> 4. Normal/handled returns are unchanged.
                     fn=wrap_gradio_gpu_call(run_deforum, extra_outputs=[None, gr.update(), ""]),
                     _js="submit_deforum",
-                    inputs=[dummy_component, dummy_component] + component_list,
+                    inputs=[dummy_component, rejected_startup_settings] + component_list,
                     outputs=[
                          deforum_gallery,
                          components["resume_timestring"],
@@ -211,6 +213,8 @@ def on_ui_tabs():
                 return None, error_dialog_html(*problem)
             try:
                 return list(loader(*args, strict=True)), ""
+            except WanDisabledError as exc:
+                return None, error_dialog_html("Settings could not be loaded", str(exc))
             except Exception as exc:
                 print(f"{operation}: {type(exc).__name__}: {exc}")
                 traceback.print_exc()
@@ -285,6 +289,13 @@ def on_ui_tabs():
             outputs=video_settings_component_list + [error_dialog],
         )
 
+        def clear_startup_rejection(error):
+            return gr.update() if error else False
+
+        for event in (load_all_event, paste_load_event):
+            event.success(fn=clear_startup_rejection, inputs=[error_dialog], outputs=[rejected_startup_settings],
+                          queue=False, api_name=False)
+
         # Overview-only controls: FPS normalization, Seed random, Append timestring, Performance options.
         wire_overview_controls(overview)
         wire_visibility_refresh(deforum_interface, components['initial_visibility_rules'],
@@ -313,10 +324,15 @@ def on_ui_tabs():
         settings_path.value = settings_file_path
         
         # Now call load_all_settings with ui_launch=True to update all components
-        wrapped_fn = wrap_gradio_call(lambda *args, **kwargs: load_all_settings(*args, ui_launch=True, **kwargs))
         inputs = [settings_file_path] + [component.value for component in settings_component_list]
-        outputs = settings_component_list
-        updated_values = wrapped_fn(*inputs, *outputs)[0]
+        try:
+            updated_values = load_all_settings(*inputs, ui_launch=True)[0]
+        except WanDisabledError as exc:
+            message = f"{exc} Load a compatible settings file before generating."
+            print(f"Deforum startup settings skipped: {settings_file_path}. {message}")
+            error_dialog.value = error_dialog_html("Startup settings could not be loaded", message)
+            rejected_startup_settings.value = True
+            updated_values = {}
         
         # Update all the component values
         settings_component_name_to_obj = {name: component for name, component in zip(get_settings_component_names(), settings_component_list)}

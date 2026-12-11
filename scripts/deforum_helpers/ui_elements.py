@@ -1893,7 +1893,7 @@ def get_tab_output(da, dv, fps):
     return {k: v for k, v in {**locals(), **vars()}.items()}
 
 
-def get_tab_advanced(d, da, dp, dw, dfu, dku):
+def get_tab_advanced(d, da, dp, dw, dfu, dku, enable_wan):
     """Advanced tools, built exactly once in their existing component factories."""
     components = {}
     with gr.TabItem("Advanced", elem_id="deforum_advanced_tab"):
@@ -1905,8 +1905,9 @@ def get_tab_advanced(d, da, dp, dw, dfu, dku):
                 keyframe_distribution = create_row(da.keyframe_distribution)
                 create_keyframe_distribution_info_tab()
                 components['keyframe_distribution'] = keyframe_distribution
-            with gr.TabItem("Wan Video"):
-                components.update(get_tab_wan(dw, wrap_in_tab=False))
+            if enable_wan:
+                with gr.TabItem("Wan Video"):
+                    components.update(get_tab_wan(dw, wrap_in_tab=False))
             with gr.TabItem("Camera Shakify"):
                 with FormColumn(min_width=220):
                     create_row(gr.Markdown(f"""

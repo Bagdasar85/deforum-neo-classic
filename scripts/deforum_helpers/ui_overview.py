@@ -47,7 +47,7 @@ SCHEDULE_NOTE = (
 
 ASYNC_PNG_NOTE = (
     "<b>Experimental.</b> Encodes and writes PNG frames in a background thread. Applies to the Legacy 2D and "
-    "Legacy 3D render paths only; other modes (Video Input, Interpolation, Wan Video) and the experimental render "
+    "Legacy 3D render paths only. Other modes and the experimental render "
     "core / frames-in-RAM mode are not affected and keep writing synchronously. Takes effect on the next job, no "
     "restart needed. Default: on."
 )

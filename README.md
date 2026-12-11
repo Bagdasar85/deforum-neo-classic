@@ -13,7 +13,7 @@ Originally created to work with Deforum Shifter, a separate creative editor desi
 - **Overview:** A new default starting tab brings frequently used generation controls together.
 - **Graphite Console:** A refreshed, more compact interface with a shared image and video preview area.
 - **Generation Report:** The verbose post-generation output has been replaced by a concise report with status, frame count, phase timings and a Copy report action.
-- **Advanced:** Distribution, Wan Video, Camera Shakify and Parseq have been grouped under a dedicated tab.
+- **Advanced:** Distribution, Camera Shakify, Parseq and other specialized tools share a dedicated tab.
 - **Performance:** Optional asynchronous PNG writing reduces frame-saving overhead without modifying the generation algorithms.
 
 ## Core Features
@@ -73,6 +73,12 @@ The intended installation method is through Forge Neo:
 5. Open the Deforum tab and check the displayed Neo Classic version.
 
 The default repository branch is `classic-baseline`. An installation script for Python dependencies is included. A clean installation through this method has not yet been independently validated.
+
+### Experimental Wan Video
+
+Starting with 1.031, Wan Video defaults to off. To expose its controls, select **Settings → Deforum → Enable experimental Wan Video integration**, apply the setting, and restart WebUI.
+
+If your Wan setup needs extra Python packages, review [requirements-wan.txt](requirements-wan.txt) against the packages in your Forge environment. Use Forge's Python interpreter to install any missing compatible packages explicitly with `python -m pip install <package-spec>` from that list. Keep Forge's installed Transformers version. The setting only exposes the experimental controls. The inherited Wan package currently has a missing internal `wan/models/` module and may fail when used.
 
 ## Credits & License
 

@@ -29,6 +29,7 @@ from .async_png_options import get_async_png_option, async_png_disabled_reasons
 from .conditioning_cache import JobConditioningCache, get_conditioning_cache_option
 from .generation_report import conditioning_cache_snapshot, JobTiming, build_report, failure_report, count_produced_frames, save_report_json, api_failure_message, STATUS_COMPLETED, STATUS_INTERRUPTED
 from .output_lifecycle import discard_failed_output
+from .wan_options import WAN_MODE, WanDisabledError
 from .save_images import dump_frames_cache, reset_frames_cache
 from .frame_interpolation import process_video_interpolation
 from .general_utils import get_deforum_version, get_commit_date
@@ -115,17 +116,11 @@ def _close_pipeline(p):
 def run_deforum(*args):
     print("Starting Deforum...")
 
-    if isinstance(shared.sd_model, FakeInitialModel):
-        print("Loading Models...")
-        forge_model_reload()
-
-    f_location, f_crf, f_preset = get_ffmpeg_params()  # get params for ffmpeg exec
     component_names = get_component_names()
     args_dict = {component_names[i]: args[i+2] for i in range(0, len(component_names))}
-    p = StableDiffusionProcessingImg2Img(
-        sd_model=shared.sd_model,
-        outpath_samples = shared.opts.outdir_samples or shared.opts.outdir_img2img_samples
-    )  # we'll set up the rest later
+    args_dict['outpath_samples'] = shared.opts.outdir_samples or shared.opts.outdir_img2img_samples
+    rejected_startup_settings = args[1] is True
+    p = None
 
     times_to_run = 1
     # find how many times in total we need to run according to file count uploaded to Batch Mode upload box
@@ -150,9 +145,18 @@ def run_deforum(*args):
         print(f"Version: {get_commit_date()} | Git commit: {get_deforum_version()}")
         print(f"Starting job {job_id}...")
         args_dict['self'] = None
-        args_dict['p'] = p
         try:
+            if rejected_startup_settings:
+                raise WanDisabledError()
             args_loaded_ok, root, args, anim_args, video_args, parseq_args, loop_args, controlnet_args, freeu_args, kohya_hrfix_args, wan_args = process_args(args_dict, i)
+        except WanDisabledError as exc:
+            message = str(exc)
+            print(message)
+            JobStatusTracker().fail_job(job_id, error_type="TERMINAL", message=message)
+            failed_html = _failed_report_html(timing, message)
+            if i + 1 < times_to_run:
+                continue
+            return None, None, None, failed_html
         except Exception as e:
             JobStatusTracker().fail_job(job_id, error_type="TERMINAL", message="Invalid arguments.")
             print("\n*START OF TRACEBACK*")
@@ -173,6 +177,12 @@ def run_deforum(*args):
                 return None, None, None, failed_html
 
         try:  # a failure before the render loop must not leave this job's empty folder behind
+            if p is None:
+                if isinstance(shared.sd_model, FakeInitialModel):
+                    print("Loading Models...")
+                    forge_model_reload()
+                f_location, f_crf, f_preset = get_ffmpeg_params()
+                p = StableDiffusionProcessingImg2Img(sd_model=shared.sd_model, outpath_samples=args_dict['outpath_samples'])
             root.initial_clipskip = shared.opts.data.get("CLIP_stop_at_last_layers", 1)
             root.initial_img2img_fix_steps = shared.opts.data.get("img2img_fix_steps", False)
             root.initial_noise_multiplier = shared.opts.data.get("initial_noise_multiplier", 1.0)
@@ -230,7 +240,7 @@ def run_deforum(*args):
                 render_input_video(args, anim_args, video_args, parseq_args, loop_args, controlnet_args, freeu_args, kohya_hrfix_args, root)#TODO: prettify code
             elif anim_args.animation_mode == 'Interpolation':
                 render_interpolation(args, anim_args, video_args, parseq_args, loop_args, controlnet_args, freeu_args, kohya_hrfix_args, root)
-            elif anim_args.animation_mode == 'Wan Video':
+            elif anim_args.animation_mode == WAN_MODE:
                 # Use direct Wan integration
                 try:
                     # Simple Wan validation (inline replacement)

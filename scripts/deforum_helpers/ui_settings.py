@@ -24,6 +24,7 @@ from modules import ui_components
 from modules.shared import opts, cmd_opts, OptionInfo, options_section
 
 from .async_png_options import ASYNC_PNG_OPTION_KEY, ASYNC_PNG_DEFAULT
+from .wan_options import WAN_OPTION_KEY, WAN_OPTION_DEFAULT
 from .conditioning_cache import OPTION_KEY as COND_CACHE_OPTION_KEY, OPTION_DEFAULT as COND_CACHE_DEFAULT
 from .subtitle_handler import get_user_values
 from .video_audio_utilities import find_ffmpeg_binary
@@ -67,6 +68,8 @@ def on_ui_settings():
         "models/Deforum/deforum_persistent_settings.txt")
     add_cb("deforum_debug_mode_enabled", "Enable Dev mode - adds extra reporting in console.")
     add_cb("deforum_disable_nonessential_emojis", "Disables non-essential emojis.")
+    add_cb(WAN_OPTION_KEY, "Enable experimental Wan Video integration", WAN_OPTION_DEFAULT,
+           info="Enable experimental Wan Video features. Requires WebUI restart. Additional models and dependencies may be required.")
 
     add_subsection("Deforum FFmpeg Settings")
     add("deforum_ffmpeg_location", "FFmpeg path/ location", find_ffmpeg_binary())
