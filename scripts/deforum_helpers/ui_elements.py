@@ -1771,6 +1771,8 @@ def get_tab_output(da, dv, fps):
                         frame_interpolation_keep_imgs = create_gr_elem(dv.frame_interpolation_keep_imgs)
                     with gr.Column(min_width=30, scale=1):
                         frame_interpolation_use_upscaled = create_gr_elem(dv.frame_interpolation_use_upscaled)
+                    with gr.Column(min_width=30, scale=1):
+                        frame_interpolation_on_interrupt = create_gr_elem(dv.frame_interpolation_on_interrupt)
                 with FormRow(visible=False) as frame_interp_amounts_row:
                     with gr.Column(min_width=180) as frame_interp_x_amount_column:
                         # How many times to interpolate (interp X)

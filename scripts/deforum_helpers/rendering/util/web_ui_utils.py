@@ -20,9 +20,9 @@ def update_job(data, i):
     if state.skipped:
         print("\n** PAUSED **")
         state.skipped = False
-        while not state.skipped:
+        while not state.skipped and not state.interrupted:  # an interrupt must also end a pause
             time.sleep(WEB_UI_SLEEP_DELAY)
-        print("** RESUMING **")
+        print("** STOP REQUESTED **" if state.interrupted else "** RESUMING **")
 
 
 def update_status_tracker(data, i):

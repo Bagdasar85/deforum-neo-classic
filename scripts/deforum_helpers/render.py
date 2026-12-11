@@ -247,6 +247,11 @@ def render_animation(args, anim_args, video_args, parseq_args, loop_args, contro
     last_preview_frame = 0
 
     while frame_idx < anim_args.max_frames:
+        # Cooperative stop: checked at the frame boundary, before any new work starts. Saved frames are kept.
+        if state.interrupted:
+            print("Deforum: stop requested, finishing with the frames generated so far.")
+            break
+
         # Webui
 
         state.job = f"frame {frame_idx + 1}/{anim_args.max_frames}"
@@ -255,8 +260,11 @@ def render_animation(args, anim_args, video_args, parseq_args, loop_args, contro
         if state.skipped:
             print("\n** PAUSED **")
             state.skipped = False
-            while not state.skipped:
+            while not state.skipped and not state.interrupted:  # an interrupt must also end a pause
                 time.sleep(0.1)
+            if state.interrupted:
+                print("Deforum: stop requested while paused, finishing with the frames generated so far.")
+                break
             print("** RESUMING **")
 
         print(f"\033[36mAnimation frame: \033[0m{frame_idx}/{anim_args.max_frames}  ")
@@ -601,6 +609,9 @@ def render_animation(args, anim_args, video_args, parseq_args, loop_args, contro
             print(f"Optical flow redo is diffusing and warping using {optical_flow_redo_generation} and seed {args.seed} optical flow before generation.")
 
             disposable_image = generate(args, keys, anim_args, loop_args, controlnet_args, freeu_args, kohya_hrfix_args, root, parseq_adapter, frame_idx, sampler_name=scheduled_sampler_name, scheduler_name=scheduled_scheduler_name)
+            if disposable_image is None:  # generate() returns None once a stop was requested: no image to process
+                args.seed = stored_seed
+                break
             disposable_image = cv2.cvtColor(np.array(disposable_image), cv2.COLOR_RGB2BGR)
             disposable_flow = get_flow_from_images(prev_img, disposable_image, optical_flow_redo_generation, raft_model)
             disposable_image = cv2.cvtColor(disposable_image, cv2.COLOR_BGR2RGB)
@@ -617,6 +628,9 @@ def render_animation(args, anim_args, video_args, parseq_args, loop_args, contro
                 print(f"Redo generation {n + 1} of {int(anim_args.diffusion_redo)} before final generation")
                 args.seed = random.randint(0, 2 ** 32 - 1)
                 disposable_image = generate(args, keys, anim_args, loop_args, controlnet_args, freeu_args, kohya_hrfix_args, root, parseq_adapter, frame_idx, sampler_name=scheduled_sampler_name, scheduler_name=scheduled_scheduler_name)
+                if disposable_image is None:  # stop requested: no image to process, no further redo / final diffusion
+                    args.seed = stored_seed
+                    break
                 disposable_image = cv2.cvtColor(np.array(disposable_image), cv2.COLOR_RGB2BGR)
                 # color match on last one only
                 if n == int(anim_args.diffusion_redo):
@@ -625,6 +639,9 @@ def render_animation(args, anim_args, video_args, parseq_args, loop_args, contro
                 root.init_sample = Image.fromarray(cv2.cvtColor(disposable_image, cv2.COLOR_BGR2RGB))
             del (disposable_image, stored_seed)
             gc.collect()
+
+        if state.interrupted:  # stop confirmed (e.g. inside a redo): do not start another diffusion
+            break
 
         # generation
         image = generate(args, keys, anim_args, loop_args, controlnet_args, freeu_args, kohya_hrfix_args, root, parseq_adapter, frame_idx, sampler_name=scheduled_sampler_name, scheduler_name=scheduled_scheduler_name)

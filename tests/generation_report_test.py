@@ -336,7 +336,7 @@ def test_timing_boundaries_wired_in_sources():
     assert "timing.start('render_loop')" in run_src and "timing.stop('render_loop')" in run_src
     assert "timing.measure('final_drain')" in run_src and "timing.measure('ffmpeg')" in run_src
     assert run_src.index("timing.start('total')") < run_src.index("process_args(args_dict, i)")
-    assert run_src.index("timing.measure('final_drain')") < run_src.index("ffmpeg_stitch_video(ffmpeg_location")
+    assert run_src.index("timing.measure('final_drain')") < run_src.index("ffmpeg_stitch_video(outmp4_path=mp4_path")
     assert "return processed.images, root.timestring, generation_info_js, report_html" in run_src
     assert "processed.info" not in run_src.split("return processed.images")[1].split("\n")[0]
 
@@ -358,9 +358,11 @@ class Harness:
 
     def __init__(self, tmp_path, monkeypatch, *, async_setting=False, mode="2D", ffmpeg=None, make_gif=False,
                  close_error=None, render_error=None, post_error=None, store_ram=False,
-                 cond_setting=False, cond_counts=(0, 0, 0), interrupted=False):
+                 cond_setting=False, cond_counts=(0, 0, 0), interrupted=False, render_hook=None, video_extra=None, interp_error=None):
         self.tmp = tmp_path
         self.calls = []
+        self.stitch_calls = []
+        self.interp_calls = []
         self.close_calls = 0
         pkg = "fakedeforum"
         names = ["torch", "modules", "modules.shared", "modules.sd_models", "modules.processing", "scripts", "scripts.deforum_api",
@@ -422,9 +424,9 @@ class Harness:
                                    current_user_os="win", initial_info="", first_frame=None, async_png_writer=None)
             args = SimpleNamespace(outdir=str(outdir))
             anim = SimpleNamespace(animation_mode=mode, use_mask_video=False, max_frames=3)
-            video = SimpleNamespace(store_frames_in_ram=store_ram, skip_video_creation=False, frame_interpolation_engine="None",
-                                    make_gif=make_gif, r_upscale_video=False, delete_imgs=False, delete_input_frames=False, fps=10,
-                                    add_soundtrack="None")
+            video = SimpleNamespace(**{**dict(store_frames_in_ram=store_ram, skip_video_creation=False, frame_interpolation_engine="None",
+                                              make_gif=make_gif, r_upscale_video=False, delete_imgs=False, delete_input_frames=False, fps=10,
+                                              add_soundtrack="None"), **(video_extra or {})})
             return True, root, args, anim, video, None, SimpleNamespace(use_looper=False), None, None, None, None
 
         def render(args, anim, video, parseq, loop, cn, freeu, kohya, root):
@@ -432,6 +434,9 @@ class Harness:
             if cache is not None:
                 cache.hits, cache.misses, cache.bypassed = cond_counts
             state.interrupted = interrupted
+            if render_hook:
+                render_hook(h, root)
+                return
             if render_error:
                 (outdir / f"{timestring}_000000000.png").write_bytes(b"x")
                 raise render_error
@@ -443,9 +448,16 @@ class Harness:
                 root.async_png_writer.submit_pil(pil_image(), str(outdir / f"{timestring}_000000010.png"))
 
         def stitch(**kw):
+            h.stitch_calls.append(kw)
             time.sleep(0.02)
             if ffmpeg:
                 raise ffmpeg
+            Path(kw["outmp4_path"]).write_bytes(b"mp4")
+
+        def interpolate(**kw):
+            h.interp_calls.append(kw)
+            if interp_error:
+                raise interp_error
 
         def boom(*a, **k):
             raise post_error
@@ -455,7 +467,7 @@ class Harness:
         _stub(pkg + ".args", get_component_names=lambda: ["custom_settings_file", "override_settings_with_file"], process_args=process_args)
         _stub(pkg + ".deforum_tqdm", DeforumTQDM=lambda *a: SimpleNamespace(clear=lambda: None))
         _stub(pkg + ".save_images", dump_frames_cache=lambda root: None, reset_frames_cache=lambda root: None)
-        _stub(pkg + ".frame_interpolation", process_video_interpolation=lambda **k: None)
+        _stub(pkg + ".frame_interpolation", process_video_interpolation=interpolate)
         _stub(pkg + ".general_utils", get_deforum_version=lambda: "v", get_commit_date=lambda: "d")
         _stub(pkg + ".upscaling", make_upscale_v2=lambda **k: None)
         _stub(pkg + ".video_audio_utilities", ffmpeg_stitch_video=stitch, make_gifski_gif=boom if (make_gif and post_error) else (lambda **k: None),
@@ -911,7 +923,7 @@ def test_wan_option_and_settings_contract(ui_facts):
     assert ui_facts["wan_registration"] == [False, "Enable experimental Wan Video integration", ["deforum", "Deforum"]]
     assert ui_facts["option_in_json"] is False
     assert ui_facts["generate_inputs_ordered"] is True
-    assert ui_facts["component_names_count"] == 302
+    assert ui_facts["component_names_count"] == 303
     assert ui_facts["dangling_refs"] == []
     assert bool(ui_facts["wan_fields_visible"]) is enabled
     assert bool(ui_facts["wan_events"]) is enabled
@@ -977,4 +989,4 @@ def test_eta_schedules_live_in_keyframes_sampler_with_conditional_visibility(ui_
 
 
 def test_version_is_1_031():
-    assert (REPO / "VERSION").read_text(encoding="utf-8").strip() == "1.031"
+    assert (REPO / "VERSION").read_text(encoding="utf-8").strip() == "1.032"

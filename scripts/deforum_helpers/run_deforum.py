@@ -29,6 +29,7 @@ from .async_png_options import get_async_png_option, async_png_disabled_reasons
 from .conditioning_cache import JobConditioningCache, get_conditioning_cache_option
 from .generation_report import conditioning_cache_snapshot, JobTiming, build_report, failure_report, count_produced_frames, save_report_json, api_failure_message, STATUS_COMPLETED, STATUS_INTERRUPTED
 from .output_lifecycle import discard_failed_output
+from .partial_output import stitch_base_video
 from .wan_options import WAN_MODE, WanDisabledError
 from .save_images import dump_frames_cache, reset_frames_cache
 from .frame_interpolation import process_video_interpolation
@@ -73,7 +74,7 @@ def _discard_output(root, job_id, writer_confirmed):
 
 
 def _failed_report_html(timing, note, writer=None, frames=None, async_writer=None, args=None, root=None, conditioning_cache=None, error=None,
-                        job_id=None, writer_confirmed=False):
+                        job_id=None, writer_confirmed=False, fps=None, video_created=False, video_frames=None):
     """Report HTML for a failed job (shown in the same fixed report slot; the traceback stays in the console).
 
     Closes the still-open intervals at the failure point and includes whatever was measured so far.
@@ -87,7 +88,8 @@ def _failed_report_html(timing, note, writer=None, frames=None, async_writer=Non
             writer_stats = writer.stats()
         except Exception:
             writer_stats = None
-    report = failure_report(note, timing, writer_stats, frames=frames, async_writer=async_writer, conditioning_cache=conditioning_cache, error=error)
+    report = failure_report(note, timing, writer_stats, frames=frames, async_writer=async_writer, conditioning_cache=conditioning_cache, error=error,
+                            fps=fps, video_created=video_created, video_frames=video_frames)
     # The HTML / Copy Report never depends on the folder. The JSON is published only for a folder that is kept.
     if not _discard_output(root, job_id, writer_confirmed):
         save_report_json(report, getattr(args, "outdir", None), getattr(root, "timestring", None))
@@ -111,6 +113,42 @@ def _close_pipeline(p):
         traceback.print_exc()
         return close_error
     return None
+
+
+def _stitch_kwargs(args, root, anim_args, video_args):
+    """FFmpeg parameters shared by the normal and the partial base-video stitch (the frame range / output path are separate)."""
+    f_location, f_crf, f_preset = get_ffmpeg_params()
+    image_path, mp4_path, real_audio_track, srt_path = get_ffmpeg_paths(args.outdir, root.timestring, anim_args, video_args)
+    kwargs = dict(ffmpeg_location=f_location, fps=video_args.fps, imgs_path=image_path, add_soundtrack=video_args.add_soundtrack,
+                  audio_path=real_audio_track, crf=f_crf, preset=f_preset, srt_path=srt_path)
+    return kwargs, mp4_path
+
+
+def _salvage_failed_video(args, root, anim_args, video_args, writer_safe, timing):
+    """Best-effort partial base MP4 after a genuine render failure; returns the StitchResult or None.
+
+    Only when no background PNG write can still be pending or failed (``writer_safe``) and video creation is not skipped.
+    Never raises: the original failure stays the job's diagnostic.
+    """
+    if video_args.skip_video_creation:
+        return None
+    if not writer_safe:
+        print(f"{ORANGE}WARNING:{RESET_COLOR} partial video skipped: PNG writer shutdown is unconfirmed or reported errors; existing frames were left untouched.")
+        return None
+    try:
+        if video_args.store_frames_in_ram:
+            dump_frames_cache(root)
+        kwargs, mp4_path = _stitch_kwargs(args, root, anim_args, video_args)
+        with timing.measure('ffmpeg'):
+            result = stitch_base_video(ffmpeg_stitch_video, args.outdir, root.timestring, mp4_path, **kwargs)
+        if result.error is not None:
+            print(f"{ORANGE}WARNING:{RESET_COLOR} partial video after the failure could not be created (PNG frames are preserved): {result.error}")
+        elif result.created:
+            print(f"Deforum: partial video of {result.frames} frame(s) saved after the failure: {mp4_path}")
+        return result
+    except Exception as salvage_error:
+        print(f"{ORANGE}WARNING:{RESET_COLOR} partial video after the failure was not attempted: {salvage_error}")
+        return None
 
 
 def run_deforum(*args):
@@ -212,6 +250,7 @@ def run_deforum(*args):
         cond_cache = None
         cond_enabled = None
         job_failure = None
+        drain_failed = False  # accepted PNG writes could not be confirmed published (timeout / writer error)
         writer_confirmed = True  # no PNG writer -> no background writes; with a writer only a True shutdown() confirms it
         try:  # dispatch to appropriate renderer
             JobStatusTracker().update_phase(job_id, DeforumJobPhase.GENERATING)
@@ -277,8 +316,13 @@ def run_deforum(*args):
                 with timing.measure('final_drain'):  # Final PNG Drain: the explicit drain() only
                     drained = png_writer.drain(PNG_WRITER_DRAIN_TIMEOUT)
                 if not drained:
+                    drain_failed = True
                     raise RuntimeError(f"Timed out after {PNG_WRITER_DRAIN_TIMEOUT}s waiting for background PNG writes to finish.")
-                png_writer.raise_if_failed()
+                try:
+                    png_writer.raise_if_failed()
+                except Exception:
+                    drain_failed = True
+                    raise
         except Exception as e:
             job_failure = e
             print("\n*START OF TRACEBACK*")
@@ -311,12 +355,20 @@ def run_deforum(*args):
 
         cond_report = conditioning_cache_snapshot(cond_enabled, cond_cache)
         async_writer_used = png_writer is not None  # actual per-job state: an AsyncPngWriter instance was created
+        # Captured right after the renderer returned: an orderly user stop (a genuine failure never counts as one).
+        interrupted = job_failure is None and bool(shared.state.interrupted)
         if job_failure is not None:
             # Returned after the finally block so the PNG writer has been drained/shut down and its stats are complete.
+            # A usable partial result is preserved first: only when the writer is provably down and error free.
+            timing.stop('render_loop')
+            writer_safe = writer_confirmed and not drain_failed and (png_writer is None or not png_writer.has_errors())
+            salvage = _salvage_failed_video(args, root, anim_args, video_args, writer_safe, timing)
             _close_pipeline(p)  # attempted on failure too; never masks job_failure
+            salvaged = salvage is not None and salvage.created
             failed_html = _failed_report_html(timing, f"{type(job_failure).__name__}: {job_failure}", png_writer,
                                               frames=_count_frames(args, root), async_writer=async_writer_used, args=args, root=root,
-                                              conditioning_cache=cond_report, error=job_failure, job_id=job_id, writer_confirmed=writer_confirmed)
+                                              conditioning_cache=cond_report, error=job_failure, job_id=job_id, writer_confirmed=writer_confirmed,
+                                              fps=video_args.fps, video_created=salvaged, video_frames=salvage.frames if salvaged else None)
             # Final status after the writer is down and the folder decision is made (outdir reflects the file system).
             JobStatusTracker().fail_job(job_id, error_type="RETRYABLE", message=api_failure_message(job_failure))
             return None, None, None, failed_html
@@ -333,6 +385,9 @@ def run_deforum(*args):
             # Produced frames = finished frame PNGs of this run on disk (async writes are drained, RAM-cached frames dumped).
             produced_frames = count_produced_frames(args.outdir, root.timestring)  # captured once; kept if a later step fails
             video_created = False
+            video_frames = None  # length of the stitched sequence (partial result); None = the whole run
+            partial_sequence = None
+            report_note = None
         
             from base64 import b64encode
         
@@ -351,27 +406,50 @@ def run_deforum(*args):
                 try:
                     f_location, f_crf, f_preset = get_ffmpeg_params() # get params for ffmpeg exec
                     image_path, mp4_path, real_audio_track, srt_path = get_ffmpeg_paths(args.outdir, root.timestring, anim_args, video_args)
-                    with timing.measure('ffmpeg'):  # FFmpeg / Video Stitching: the ffmpeg_stitch_video() invocation only (also when it raises)
-                        ffmpeg_stitch_video(ffmpeg_location=f_location, fps=video_args.fps, outmp4_path=mp4_path, stitch_from_frame=0, stitch_to_frame=anim_args.max_frames, imgs_path=image_path, add_soundtrack=video_args.add_soundtrack, audio_path=real_audio_track, crf=f_crf, preset=f_preset, srt_path=srt_path)
-                    mp4 = open(mp4_path, 'rb').read()
-                    video_created = True
-                    data_url = f"data:video/mp4;base64, {b64encode(mp4).decode()}"
-                    global last_vid_data
-                    last_vid_data = f'<video controls loop><source src="{data_url}" type="video/mp4"></video>'
+                    stitch_kwargs = dict(ffmpeg_location=f_location, fps=video_args.fps, imgs_path=image_path, add_soundtrack=video_args.add_soundtrack, audio_path=real_audio_track, crf=f_crf, preset=f_preset, srt_path=srt_path)
+                    if interrupted:
+                        # Partial result: stitch the actual contiguous PNG sequence (start index and count), never max_frames.
+                        with timing.measure('ffmpeg'):
+                            partial = stitch_base_video(ffmpeg_stitch_video, args.outdir, root.timestring, mp4_path, **stitch_kwargs)
+                        partial_sequence = partial.sequence
+                        if partial.error is not None:
+                            raise partial.error
+                        if not partial.created:
+                            print("Deforum: interrupted before the first frame was saved, no video was created.")
+                        else:
+                            video_frames = partial.frames
+                            if not partial.sequence.contiguous:
+                                print(f"{ORANGE}WARNING:{RESET_COLOR} frames {partial.sequence.start}-{partial.sequence.last} were stitched; other frame files are not contiguous with them and were left out.")
+                    else:
+                        with timing.measure('ffmpeg'):  # FFmpeg / Video Stitching: the ffmpeg_stitch_video() invocation only (also when it raises)
+                            ffmpeg_stitch_video(outmp4_path=mp4_path, stitch_from_frame=0, stitch_to_frame=anim_args.max_frames, **stitch_kwargs)
+                    if not interrupted or video_frames is not None:
+                        mp4 = open(mp4_path, 'rb').read()
+                        video_created = True
+                        data_url = f"data:video/mp4;base64, {b64encode(mp4).decode()}"
+                        global last_vid_data
+                        last_vid_data = f'<video controls loop><source src="{data_url}" type="video/mp4"></video>'
                 except Exception as e:
-                    if need_to_frame_interpolate:
+                    if interrupted:
+                        report_note = "Partial video could not be created (FFmpeg error, see console); PNG frames are preserved."
+                    if need_to_frame_interpolate and not interrupted:
                         print(f"FFMPEG DID NOT STITCH ANY VIDEO. However, you requested to frame interpolate  - so we will continue to frame interpolation, but you'll be left only with the interpolated frames and not a video, since ffmpeg couldn't run. Original ffmpeg error: {e}")
                     else:
                         print(f"** FFMPEG DID NOT STITCH ANY VIDEO ** Error: {e}")
                     pass
               
-            if video_args.make_gif and not video_args.skip_video_creation and not video_args.store_frames_in_ram:
+            if video_args.make_gif and not video_args.skip_video_creation and not video_args.store_frames_in_ram and not interrupted:
                 make_gifski_gif(imgs_raw_path = args.outdir, imgs_batch_id = root.timestring, fps = video_args.fps, models_folder = root.models_path, current_user_os = root.current_user_os)
         
             # Upscale video once generation is done:
-            if video_args.r_upscale_video and not video_args.skip_video_creation and not video_args.store_frames_in_ram:
+            if video_args.r_upscale_video and not video_args.skip_video_creation and not video_args.store_frames_in_ram and not interrupted:
                 # out mp4 path is defined in make_upscale func
                 make_upscale_v2(upscale_factor = video_args.r_upscale_factor, upscale_model = video_args.r_upscale_model, keep_imgs = video_args.r_upscale_keep_imgs, imgs_raw_path = args.outdir, imgs_batch_id = root.timestring, fps = video_args.fps, deforum_models_path = root.models_path, current_user_os = root.current_user_os, ffmpeg_location=f_location, stitch_from_frame=0, stitch_to_frame=anim_args.max_frames, ffmpeg_crf=f_crf, ffmpeg_preset=f_preset, add_soundtrack = video_args.add_soundtrack ,audio_path=real_audio_track, srt_path=srt_path)
+
+            if interrupted and video_args.frame_interpolation_engine != "None" and not video_args.skip_video_creation and not video_args.store_frames_in_ram:
+                # Interpolate on interrupt: only after a safe partial base video and with a usable, gap-free sequence of >= 2 frames.
+                need_to_frame_interpolate = (getattr(video_args, "frame_interpolation_on_interrupt", True) and video_created
+                                             and partial_sequence is not None and partial_sequence.contiguous and partial_sequence.count >= 2)
 
             # FRAME INTERPOLATION TIME
             if need_to_frame_interpolate: 
@@ -379,12 +457,21 @@ def run_deforum(*args):
                 path_to_interpolate = args.outdir
             
                 upscaled_folder_path = os.path.join(args.outdir, f"{root.timestring}_upscaled")
-                use_upscaled_images = video_args.frame_interpolation_use_upscaled and os.path.exists(upscaled_folder_path) and len(os.listdir(upscaled_folder_path)) > 1
+                use_upscaled_images = (not interrupted) and video_args.frame_interpolation_use_upscaled and os.path.exists(upscaled_folder_path) and len(os.listdir(upscaled_folder_path)) > 1
                 if use_upscaled_images:
                     print(f"Using upscaled images for frame interpolation.")
                     path_to_interpolate = upscaled_folder_path
             
-                ouput_vid_path = process_video_interpolation(frame_interpolation_engine=video_args.frame_interpolation_engine, frame_interpolation_x_amount=video_args.frame_interpolation_x_amount,frame_interpolation_slow_mo_enabled=video_args.frame_interpolation_slow_mo_enabled, frame_interpolation_slow_mo_amount=video_args.frame_interpolation_slow_mo_amount, orig_vid_fps=video_args.fps, deforum_models_path=root.models_path, real_audio_track=real_audio_track, raw_output_imgs_path=path_to_interpolate, img_batch_id=root.timestring, ffmpeg_location=f_location, ffmpeg_crf=f_crf, ffmpeg_preset=f_preset, keep_interp_imgs=video_args.frame_interpolation_keep_imgs, orig_vid_name=None, resolution=None, srt_path=srt_path)
+                try:
+                    ouput_vid_path = process_video_interpolation(frame_interpolation_engine=video_args.frame_interpolation_engine, frame_interpolation_x_amount=video_args.frame_interpolation_x_amount,frame_interpolation_slow_mo_enabled=video_args.frame_interpolation_slow_mo_enabled, frame_interpolation_slow_mo_amount=video_args.frame_interpolation_slow_mo_amount, orig_vid_fps=video_args.fps, deforum_models_path=root.models_path, real_audio_track=real_audio_track, raw_output_imgs_path=path_to_interpolate, img_batch_id=root.timestring, ffmpeg_location=f_location, ffmpeg_crf=f_crf, ffmpeg_preset=f_preset, keep_interp_imgs=video_args.frame_interpolation_keep_imgs, orig_vid_name=None, resolution=None, srt_path=srt_path)
+                except Exception as interp_error:
+                    if not interrupted:
+                        raise  # unchanged behaviour for a normal run
+                    # The partial base video already exists: an interpolation error must not turn the stop into a failure.
+                    print(f"{ORANGE}WARNING:{RESET_COLOR} interpolation after the interrupt failed (PNG frames and the base video are preserved): {interp_error}")
+                    traceback.print_exc()
+                    ouput_vid_path = None
+                    report_note = "Interpolation after the interrupt failed (see console); PNG frames and the base video are preserved."
 
                 # If the interpolated video was stitched from the upscaled frames, the video needs to be moved
                 # out of the upscale directory.
@@ -393,10 +480,10 @@ def run_deforum(*args):
                     print(f"Moving upscaled, interpolated vid from {ouput_vid_path} to {ouput_vid_path_final}")
                     shutil.move(ouput_vid_path, ouput_vid_path_final)
 
-            if video_args.delete_imgs and not video_args.skip_video_creation:
+            if video_args.delete_imgs and not video_args.skip_video_creation and not interrupted:  # never delete the source frames of a partial result
                 handle_imgs_deletion(vid_path=mp4_path, imgs_folder_path=args.outdir, batch_id=root.timestring)
 
-            if video_args.delete_input_frames:
+            if video_args.delete_input_frames and not interrupted:
                 # Check if the path exists
                 if os.path.exists(os.path.join(args.outdir, 'inputframes')):
                     print(f"Deleting inputframes")
@@ -440,10 +527,10 @@ def run_deforum(*args):
 
         # Total Job Time ends here (after renderer, drain, post-processing, settings save and p.close()).
         timing.stop('total')
-        status = STATUS_INTERRUPTED if shared.state.interrupted else STATUS_COMPLETED
+        status = STATUS_INTERRUPTED if interrupted else STATUS_COMPLETED
         writer_stats = png_writer.stats() if png_writer is not None else None
         report = build_report(status, timing, writer_stats, frames=produced_frames, fps=video_args.fps,
-                              video_created=video_created, async_writer=async_writer_used, conditioning_cache=cond_report)
+                              video_created=video_created, video_frames=video_frames, note=report_note, async_writer=async_writer_used, conditioning_cache=cond_report)
         # Interrupted before any result: same conservative policy as a failure (only a proven-empty new folder goes).
         interrupted_empty = (status == STATUS_INTERRUPTED and not produced_frames
                              and _discard_output(root, job_id, writer_confirmed))

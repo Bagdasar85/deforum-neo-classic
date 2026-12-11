@@ -141,8 +141,10 @@ def render_interpolation(args, anim_args, video_args, parseq_args, loop_args, co
         if state.skipped:
             print("\n** PAUSED **")
             state.skipped = False
-            while not state.skipped:
+            while not state.skipped and not state.interrupted:  # an interrupt must also end a pause
                 time.sleep(0.1)
+            if state.interrupted:
+                break
             print("** RESUMING **")
         
         # grab inputs for current frame generation

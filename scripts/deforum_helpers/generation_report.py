@@ -339,14 +339,16 @@ def save_report_json(report, outdir, timestring):
                 pass
 
 
-def build_report(status, timing, writer_stats=None, frames=None, fps=None, video_created=False, note=None, async_writer=None, conditioning_cache=None):
+def build_report(status, timing, writer_stats=None, frames=None, fps=None, video_created=False, note=None, async_writer=None, conditioning_cache=None, video_frames=None):
     """Assemble a report from a ``JobTiming`` and optional ``AsyncPngWriter.stats()``.
 
-    Output duration is derived (``frames / fps``) only when a video was actually stitched from those frames.
+    Output duration is derived (``frames / fps``) only when a video was actually stitched from those frames;
+    ``video_frames`` is the length of the stitched sequence when it differs from ``frames`` (partial result).
     """
     output_seconds = None
-    if video_created and frames and fps and fps > 0:
-        output_seconds = frames / float(fps)
+    stitched = video_frames if video_frames is not None else frames
+    if video_created and stitched and fps and fps > 0:
+        output_seconds = stitched / float(fps)
     timings = {name: timing.get(name) for name in TEXT_LABELS if name not in ("writer_worker", "producer_wait")}
     if writer_stats:
         timings["writer_worker"] = writer_stats.get("worker_seconds")
@@ -375,12 +377,14 @@ def api_failure_message(error, limit=400):
     return "Generation error: " + short_note(f"{type(error).__name__}: {error}", limit - 18)
 
 
-def failure_report(note, timing=None, writer_stats=None, frames=None, async_writer=None, conditioning_cache=None, error=None):
+def failure_report(note, timing=None, writer_stats=None, frames=None, async_writer=None, conditioning_cache=None, error=None,
+                   fps=None, video_created=False, video_frames=None):
     """Report for a job that failed. The note is a short reason (no traceback); details stay in the console."""
     note = "Error: " + str(note)  # "Error" keeps the legacy failure check in ui_elements.generate_wan_video working
     if timing is None:
         report = GenerationReport(STATUS_FAILED, frames=frames, note=short_note(note), async_writer=async_writer, conditioning_cache=conditioning_cache)
     else:
-        report = build_report(STATUS_FAILED, timing, writer_stats=writer_stats, frames=frames, note=note, async_writer=async_writer, conditioning_cache=conditioning_cache)
+        report = build_report(STATUS_FAILED, timing, writer_stats=writer_stats, frames=frames, note=note, async_writer=async_writer, conditioning_cache=conditioning_cache,
+                              fps=fps, video_created=video_created, video_frames=video_frames)
     report.diagnostic = failure_diagnostic(error)
     return report

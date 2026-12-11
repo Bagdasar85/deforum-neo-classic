@@ -1463,6 +1463,13 @@ def DeforumOutputArgs():
             "info": "Interpolate upscaled images, if available",
             "visible": False
         },
+        "frame_interpolation_on_interrupt": {
+            "label": "Interpolate on interrupt",
+            "type": "checkbox",
+            "value": True,
+            "info": "After an interrupted run, build the partial video and interpolate it with the selected engine",
+            "visible": False
+        },
     }
 
 
