@@ -600,3 +600,11 @@ Contact the authors: https://deforum.github.io/
 }
 #deforum_error_dialog .neo-error-details { overscroll-behavior: contain; }
 html.neo-error-modal-open, html.neo-error-modal-open body { overflow: hidden !important; }
+
+/* Actionable failure summary in the existing scrollable report slot. */
+#tab_deforum_interface #html_log_deforum .neo-report-error { margin: 4px 0 8px; padding: 4px 8px; border-left: 2px solid #E0848A; overflow-wrap: anywhere; }
+#tab_deforum_interface #html_log_deforum .neo-report-error-title { color: #E0848A; font-weight: 600; margin-bottom: 3px; }
+#tab_deforum_interface #html_log_deforum .neo-report-error-row span { color: var(--neo-text-subdued); }
+#tab_deforum_interface #html_log_deforum .neo-report-error-row b { font-weight: 600; }
+#tab_deforum_interface #html_log_deforum .neo-report-error-details { color: var(--neo-text-subdued); }
+#tab_deforum_interface #html_log_deforum .neo-report-error-details summary { cursor: pointer; }

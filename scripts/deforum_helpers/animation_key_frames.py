@@ -143,6 +143,8 @@ class ScheduleError(ValueError):
                     break
         except Exception:
             pass  # Diagnostic lookup must never mask the original failure.
+        self.label = label
+        self.original_error = f"{type(cause).__name__}: {cause}"
         name = f"{label} ({parameter})" if label != parameter else parameter
         parts = [f"Invalid schedule: {name}", stage]
         if keyframe is not None:

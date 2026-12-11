@@ -48,7 +48,7 @@ last_vid_data = None
 PNG_WRITER_DRAIN_TIMEOUT = 600  # seconds; a drain that times out fails the job instead of reporting success
 
 
-def _failed_report_html(timing, note, writer=None, frames=None, async_writer=None, args=None, root=None, conditioning_cache=None):
+def _failed_report_html(timing, note, writer=None, frames=None, async_writer=None, args=None, root=None, conditioning_cache=None, error=None):
     """Report HTML for a failed job (shown in the same fixed report slot; the traceback stays in the console).
 
     Closes the still-open intervals at the failure point and includes whatever was measured so far.
@@ -62,7 +62,7 @@ def _failed_report_html(timing, note, writer=None, frames=None, async_writer=Non
             writer_stats = writer.stats()
         except Exception:
             writer_stats = None
-    report = failure_report(note, timing, writer_stats, frames=frames, async_writer=async_writer, conditioning_cache=conditioning_cache)
+    report = failure_report(note, timing, writer_stats, frames=frames, async_writer=async_writer, conditioning_cache=conditioning_cache, error=error)
     save_report_json(report, getattr(args, "outdir", None), getattr(root, "timestring", None))
     return report.to_html()
 
@@ -270,7 +270,7 @@ def run_deforum(*args):
             _close_pipeline(p)  # attempted on failure too; never masks job_failure
             return None, None, None, _failed_report_html(timing, f"{type(job_failure).__name__}: {job_failure}", png_writer,
                                                          frames=_count_frames(args, root), async_writer=async_writer_used, args=args, root=root,
-                                                         conditioning_cache=cond_report)
+                                                         conditioning_cache=cond_report, error=job_failure)
 
         produced_frames = None
         post_failure = None
@@ -386,7 +386,7 @@ def run_deforum(*args):
                 produced_frames = _count_frames(args, root)
             return None, None, None, _failed_report_html(timing, f"{type(post_failure).__name__}: {post_failure}", png_writer,
                                                          frames=produced_frames, async_writer=async_writer_used, args=args, root=root,
-                                                         conditioning_cache=cond_report)
+                                                         conditioning_cache=cond_report, error=post_failure)
 
         # Total Job Time ends here (after renderer, drain, post-processing, settings save and p.close()).
         timing.stop('total')

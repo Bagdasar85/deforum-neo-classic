@@ -715,3 +715,31 @@ def test_css_report_slot_geometry_and_legacy_blocks_hidden():
     for rule in ("height: var(--neo-report-h);", "min-height: var(--neo-report-h);", "max-height: var(--neo-report-h);", "overflow: auto;"):
         assert rule in slot
     assert "#html_log_deforum .performance { display: none !important; }" in css
+
+
+def test_schedule_failure_presentation_and_legacy_json():
+    class ScheduleError(ValueError):
+        parameter = "strength_schedule"
+        label = "Strength schedule"
+        keyframe = 157
+        evaluation_frame = 157
+        expression = "(0.8ч5)"
+        stage = "evaluation"
+        original_error = "ValueError: forbidden control characters"
+    error = ScheduleError("Invalid schedule: Strength schedule")
+    report = gr_mod.failure_report(f"ScheduleError: {error}", error=error)
+    text = report.to_text()
+    assert "Parameter: Strength schedule" in text
+    assert "Keyframe: 157" in text and "Evaluation frame:" not in text
+    assert "Invalid entry: 157: (0.8ч5)" in text
+    assert "Parameter ID: strength_schedule" in text
+    assert "<summary>Technical details</summary>" in report.to_html()
+    assert report.to_dict()["schema_version"] == 1
+    assert "diagnostic" not in report.to_dict()
+
+
+def test_unknown_failure_details_are_escaped():
+    report = gr_mod.failure_report("ValueError: <script>", error=ValueError("<script>"))
+    assert "<script>" not in report.to_html()
+    assert "&lt;script&gt;" in report.to_html()
+    assert "Original error: ValueError: <script>" in report.to_text()

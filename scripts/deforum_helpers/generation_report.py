@@ -184,6 +184,34 @@ def conditioning_cache_snapshot(enabled, cache):
     return {"status": status, "hits": hits, "misses": misses, "bypasses": bypasses}
 
 
+def failure_diagnostic(error):
+    """Presentation-only fields; the JSON schema and legacy note stay unchanged."""
+    if error is None:
+        return None
+    def bounded(value, limit=640):
+        return str(value)[:limit]
+    if type(error).__name__ == "ScheduleError" and hasattr(error, "parameter"):
+        rows = [("Parameter", bounded(error.label))]
+        if error.keyframe is not None:
+            rows.append(("Keyframe", str(error.keyframe)))
+        if error.evaluation_frame is not None and error.evaluation_frame != error.keyframe:
+            rows.append(("Evaluation frame", str(error.evaluation_frame)))
+        if error.expression is not None:
+            entry = bounded(error.expression, 320)
+            if error.keyframe is not None and error.stage == "evaluation":
+                entry = f"{error.keyframe}: {entry}"
+            rows.append(("Invalid entry", entry))
+        cause = bounded(error.original_error)
+        hint = ("Check the expression for invalid characters."
+                if "forbidden control characters" in cause.lower()
+                else "Check this schedule and its expression.")
+        return ("Invalid schedule", rows, hint,
+                [("Parameter ID", bounded(error.parameter)), ("Stage", bounded(error.stage)),
+                 ("Original error", cause)])
+    return ("Generation error", [], "See the technical details and Forge console.",
+            [("Original error", short_note(f"{type(error).__name__}: {error}", 640))])
+
+
 class GenerationReport:
     """Latest-job report. Every field except ``status`` is optional and shown only when it was actually measured."""
 
@@ -194,6 +222,7 @@ class GenerationReport:
         self.frames = frames
         self.output_seconds = output_seconds
         self.note = note
+        self.diagnostic = None
         unknown = set(timings) - set(TEXT_LABELS)
         if unknown:
             raise TypeError(f"unknown timing field(s): {sorted(unknown)}")
@@ -211,7 +240,16 @@ class GenerationReport:
     def to_text(self):
         """Stable plain-text block used by the Copy action. Fixed line order; absent values are omitted."""
         lines = ["Deforum Generation Report", f"Status: {self.status}"]
-        if self.note:
+        if self.diagnostic:
+            heading, rows, hint, details = self.diagnostic
+            lines.append(f"Error: {heading}")
+            lines.extend(f"{label}: {value}" for label, value in rows)
+            lines.append(hint)
+            lines.append("Technical details:")
+            lines.extend(f"{label}: {value}" for label, value in details)
+            if not rows and self.note:
+                lines.append(f"Note: {self.note}")
+        elif self.note:
             lines.append(f"Note: {self.note}")
         if self.frames is not None:
             lines.append(f"Frames: {self.frames}")
@@ -248,7 +286,17 @@ class GenerationReport:
             if cache["status"] != "OFF":
                 head.append(f'<span class="neo-report-fact">Hits <b>{cache["hits"]}</b> · Misses <b>{cache["misses"]}</b> · Bypasses <b>{cache["bypasses"]}</b></span>')
         parts = ['<div class="neo-report">', '<div class="neo-report-head">' + "".join(head) + "</div>"]
-        if self.note:
+        if self.diagnostic:
+            heading, rows, hint, details = self.diagnostic
+            parts.append(f'<section class="neo-report-error"><div class="neo-report-error-title">{esc(heading)}</div>')
+            for label, value in rows:
+                parts.append(f'<div class="neo-report-error-row"><span>{esc(label)}:</span> <b>{esc(value)}</b></div>')
+            parts.append(f'<div class="neo-report-note">{esc(hint)}</div>')
+            parts.append('<details class="neo-report-error-details"><summary>Technical details</summary>')
+            for label, value in details:
+                parts.append(f'<div>{esc(label)}: {esc(value)}</div>')
+            parts.append('</details></section>')
+        elif self.note:
             parts.append(f'<div class="neo-report-note">{esc(self.note)}</div>')
 
         def column(title, rows):
@@ -308,9 +356,12 @@ def build_report(status, timing, writer_stats=None, frames=None, fps=None, video
                             conditioning_cache=conditioning_cache, **timings)
 
 
-def failure_report(note, timing=None, writer_stats=None, frames=None, async_writer=None, conditioning_cache=None):
+def failure_report(note, timing=None, writer_stats=None, frames=None, async_writer=None, conditioning_cache=None, error=None):
     """Report for a job that failed. The note is a short reason (no traceback); details stay in the console."""
     note = "Error: " + str(note)  # "Error" keeps the legacy failure check in ui_elements.generate_wan_video working
     if timing is None:
-        return GenerationReport(STATUS_FAILED, frames=frames, note=short_note(note), async_writer=async_writer, conditioning_cache=conditioning_cache)
-    return build_report(STATUS_FAILED, timing, writer_stats=writer_stats, frames=frames, note=note, async_writer=async_writer, conditioning_cache=conditioning_cache)
+        report = GenerationReport(STATUS_FAILED, frames=frames, note=short_note(note), async_writer=async_writer, conditioning_cache=conditioning_cache)
+    else:
+        report = build_report(STATUS_FAILED, timing, writer_stats=writer_stats, frames=frames, note=note, async_writer=async_writer, conditioning_cache=conditioning_cache)
+    report.diagnostic = failure_diagnostic(error)
+    return report
