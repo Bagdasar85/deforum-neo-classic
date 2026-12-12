@@ -28,7 +28,8 @@ from .general_utils import get_app_version, get_deforum_version
 from .args import FPS_MIN, FPS_MAX, normalize_fps
 from .async_png_options import ASYNC_PNG_OPTION_KEY, get_async_png_option
 from .conditioning_cache import OPTION_KEY as COND_CACHE_OPTION_KEY, get_conditioning_cache_option
-from .ui_icons import FIELD_BUTTON_ICONS, button_icon_style
+from .ui_icons import FIELD_BUTTON_ICONS, COPY_FLASH_ICONS, button_icon_style
+from .ui_output import build_destination_row
 
 # Canonical components created (and owned) by the Overview tab; ui_left injects them under these names.
 CANONICAL_OVERVIEW_FIELDS = ('sampler', 'scheduler', 'steps', 'W', 'H', 'seed', 'batch_name',
@@ -139,7 +140,11 @@ def build_overview_tab(d, da, dv):
                 ov['append_timestring_btn'] = gr.Button('Append timestring', elem_id='deforum_overview_append_timestring',
                                                         elem_classes=['neo-icon-field-btn'], scale=0, min_width=0,
                                                         tooltip="Append timestring")
-        gr.HTML(button_icon_style(FIELD_BUTTON_ICONS), elem_id='deforum_overview_field_icon_style', elem_classes=['neo-style-holder'])
+        # What the Output Root (Output tab) and the Batch name resolve to; see ui_output.py.
+        ov.update(build_destination_row())
+        gr.HTML(button_icon_style(FIELD_BUTTON_ICONS)
+                + button_icon_style({}, flash_icons=COPY_FLASH_ICONS, flash_button='deforum_overview_copy_output_dir'),
+                elem_id='deforum_overview_field_icon_style', elem_classes=['neo-style-holder'])
         # Former Run-tab extras (canonical components, unchanged arguments/behaviour); collapsed by default.
         with gr.Accordion("Batch, Resume & Extras", open=False, elem_id='deforum_overview_extras', elem_classes=['neo-panel']):
             with gr.Row(variant='compact'):
@@ -223,14 +228,17 @@ def wire_overview_controls(ov):
     parameters themselves need no wiring: the Overview components are the canonical ones."""
     # FPS: on Enter snap to a clamped integer; empty or invalid input is reset to the default. (gr.Number has no blur
     # event; Generate and the video tools additionally normalize server-side via args.normalize_fps.)
-    ov['fps'].submit(fn=fps_field_value, inputs=ov['fps'], outputs=ov['fps'], show_progress='hidden')
-
-    ov['seed_random_btn'].click(fn=random_seed, inputs=[], outputs=ov['seed'], show_progress='hidden')
-    ov['append_timestring_btn'].click(fn=append_timestring, inputs=ov['batch_name'], outputs=ov['batch_name'], show_progress='hidden')
+    events = (
+        ov['fps'].submit(fn=fps_field_value, inputs=ov['fps'], outputs=ov['fps'], show_progress='hidden'),
+        ov['seed_random_btn'].click(fn=random_seed, inputs=[], outputs=ov['seed'], show_progress='hidden'),
+        ov['append_timestring_btn'].click(fn=append_timestring, inputs=ov['batch_name'], outputs=ov['batch_name'],
+                                          show_progress='hidden'),
+    )
 
     ov['async_png'].input(fn=set_async_png_option, inputs=ov['async_png'], outputs=ov['async_png'], show_progress='hidden')
     ov['conditioning_cache'].input(fn=set_conditioning_cache_option, inputs=ov['conditioning_cache'],
                                    outputs=ov['conditioning_cache'], show_progress='hidden')
+    return events
 
 
 def refresh_performance_options(ov):

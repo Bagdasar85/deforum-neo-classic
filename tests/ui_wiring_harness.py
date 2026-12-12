@@ -47,7 +47,7 @@ class _Finder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
         if spec.name == "modules.shared":
             m.opts.data = {}; m.opts.outdir_img2img_samples = "out"
             m.sd_model = FakeInitialModel()
-            m.cmd_opts.hide_ui_dir_config = False
+            m.cmd_opts.hide_ui_dir_config = os.environ.get("HARNESS_HIDE_DIRS") == "1"
             if WAN_SETTING is not None:
                 m.opts.data["deforum_enable_experimental_wan"] = WAN_ENABLED
         elif spec.name == "modules.paths_internal":

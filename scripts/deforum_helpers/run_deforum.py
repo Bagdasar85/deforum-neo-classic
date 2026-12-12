@@ -24,6 +24,7 @@ import modules.shared as shared
 from modules.sd_models import forge_model_reload, FakeInitialModel
 from modules.processing import Processed, StableDiffusionProcessingImg2Img
 from .args import get_component_names, process_args
+from .output_destination import OutputRootError, default_output_root
 from .deforum_tqdm import DeforumTQDM
 from .async_png_writer import AsyncPngWriter, should_use_async_png_writer
 from .async_png_options import get_async_png_option, async_png_disabled_reasons, async_png_precondition, async_png_state
@@ -287,7 +288,7 @@ def _run_deforum(job, *args):
 
     component_names = get_component_names()
     args_dict = {component_names[i]: args[i+2] for i in range(0, len(component_names))}
-    args_dict['outpath_samples'] = shared.opts.outdir_samples or shared.opts.outdir_img2img_samples
+    args_dict['outpath_samples'] = default_output_root(shared.opts)
     rejected_startup_settings = args[1] is True
     p = None
 
@@ -329,6 +330,10 @@ def _run_deforum(job, *args):
             if i + 1 < times_to_run:
                 continue
             return None, None, None, failed_html
+        except OutputRootError as e:  # an unusable custom root: say so, never redirect to the default folder
+            print(f"Error: {e}")
+            JobStatusTracker().fail_job(job_id, error_type="TERMINAL", message=api_failure_message(e))
+            return None, None, None, _failed_report_html(timing, str(e))
         except Exception as e:
             JobStatusTracker().fail_job(job_id, error_type="TERMINAL", message="Invalid arguments.")
             print("\n*START OF TRACEBACK*")

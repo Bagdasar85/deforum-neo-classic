@@ -36,6 +36,7 @@ var deforumAction = (function () {
     };
     let job = null;
     let shownFolder = null;  // id of the job whose folder belongs to the displayed result
+    let shownDir = null;     // and that folder's path, as reported by the engine
 
     const byId = (name) => gradioApp().getElementById('deforum_' + name);
     const folderTarget = () => (job && job.folder ? job.id : shownFolder);
@@ -69,6 +70,17 @@ var deforumAction = (function () {
         if (generate) generate.disabled = !!view;  // also blocks Ctrl+Enter from queueing an overlapping job
         const folder = byId('open_generation_folder');
         if (folder) folder.disabled = !folderTarget();
+        showJobDir(job && job.folder ? job.dir : shownDir);
+    }
+
+    // The actual folder on Overview follows the same job as the folder button, never the editable settings.
+    function showJobDir(dir) {
+        const host = byId('overview_job_dir');
+        const slot = host && host.querySelector && host.querySelector('.neo-job-dir');
+        if (!slot) return;
+        slot.hidden = !dir;
+        const path = slot.querySelector('code');
+        if (path.textContent !== (dir || '')) path.textContent = dir || '';
     }
 
     function http(method, url, body, done) {
@@ -176,7 +188,10 @@ var deforumAction = (function () {
         clearTimeout(job.timer);
         releaseTimers(job);
         // A job that ran replaces the displayed result; one that never ran leaves the previous one in place.
-        if (job.seen) shownFolder = job.folder ? job.id : null;
+        if (job.seen) {
+            shownFolder = job.folder ? job.id : null;
+            shownDir = job.folder ? job.dir : null;
+        }
         job = null;
         render('idle');
     }
@@ -196,6 +211,8 @@ var deforumAction = (function () {
             }
             current.done = current.seen = true;
             current.folder = !!data.folder;
+            current.dir = data.output_dir || null;
+            showJobDir(current.folder ? current.dir : null);
             settle(current);
             return;
         }
@@ -209,6 +226,7 @@ var deforumAction = (function () {
             current.phase = data.phase;
             current.canPause = data.can_pause;
             current.folder = !!data.folder;
+            current.dir = data.output_dir || null;
         }
         // Until the command is answered, a poll that still shows the old phase must not undo the immediate change.
         if (current.pending && current.pending.from.includes(current.phase)) return;
@@ -258,10 +276,10 @@ var deforumAction = (function () {
             if (job) {
                 clearTimeout(job.timer);
                 releaseTimers(job);
-                if (job.folder) shownFolder = job.id;
+                if (job.folder) { shownFolder = job.id; shownDir = job.dir; }
             }
             job = {id: id, phase: 'generating', seq: 0, failures: 0, ended: false, settled: false, done: false, seen: false,
-                   canPause: null, folder: false, pending: null, polling: false, timer: null,
+                   canPause: null, folder: false, dir: null, pending: null, polling: false, timer: null,
                    startedAt: performance.now(), pausedBase: 0, pausedSince: null, heldBar: null, painter: null, timers: new Map()};
             render(job.phase);
             poll(job);
@@ -294,6 +312,78 @@ var deforumAction = (function () {
                 if (!data) alert('The generation folder could not be opened: the server did not answer.');
                 else if (!data.opened) alert(data.error);
             });
+        },
+    };
+})();
+
+// Output Root (Output tab) and Output Directory (Overview), see ui_output.py.
+var deforumOutput = (function () {
+    const input = (id) => gradioApp().querySelector('#' + id + ' textarea, #' + id + ' input');
+    let browsing = false;
+
+    // Hand the value to Gradio exactly as typing and leaving the field would.
+    function commit(field, value) {
+        field.value = value;
+        field.dispatchEvent(new Event('input', {bubbles: true}));
+        field.dispatchEvent(new FocusEvent('blur'));
+    }
+
+    return {
+        browse() {
+            const field = input('deforum_output_root');
+            if (!field || browsing) return;
+            browsing = true;
+            const button = gradioApp().getElementById('deforum_output_root_browse');
+            if (button) button.disabled = true;
+            const done = (data) => {
+                browsing = false;
+                if (button) button.disabled = false;
+                if (!data) alert('The folder dialog could not be opened: the server did not answer.');
+                else if (data.error) alert(data.error);
+                else if (data.path) commit(field, data.path);  // cancelled: the value stays as it was
+            };
+            const xhr = new XMLHttpRequest();
+            xhr.open('POST', './deforum_ui/pick-folder', true);
+            xhr.setRequestHeader('Content-Type', 'application/json');
+            xhr.onloadend = function () {
+                let data = null;
+                if (xhr.status === 200) {
+                    try { data = JSON.parse(xhr.responseText); } catch (_) {}
+                }
+                done(data);
+            };
+            xhr.send(JSON.stringify({initial: field.value}));
+        },
+        async copy() {
+            const field = input('deforum_overview_output_dir');
+            const button = gradioApp().getElementById('deforum_overview_copy_output_dir');
+            const flash = (state, label) => {
+                if (!button) return;
+                button.dataset.neoFlash = state;
+                button.setAttribute('aria-label', label);
+                clearTimeout(button._neoFlash);
+                button._neoFlash = setTimeout(() => { delete button.dataset.neoFlash; button.removeAttribute('aria-label'); }, 1400);
+            };
+            const text = field ? field.value : '';  // the whole value, not the visibly truncated part
+            if (!text) { flash('empty', 'No output directory to copy'); return; }
+            let ok = false;
+            try {
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    await navigator.clipboard.writeText(text);
+                    ok = true;
+                }
+            } catch (_) {}
+            if (!ok) {  // non-secure context (e.g. LAN http): legacy copy through a temporary textarea
+                const ta = document.createElement('textarea');
+                ta.value = text;
+                ta.setAttribute('readonly', '');
+                ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+                document.body.appendChild(ta);
+                ta.select();
+                try { ok = document.execCommand('copy'); } catch (_) {}
+                ta.remove();
+            }
+            ok ? flash('ok', 'Copied') : flash('fail', 'Copy failed');
         },
     };
 })();

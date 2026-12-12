@@ -31,6 +31,7 @@ from .defaults import (get_guided_imgs_default_json, get_camera_shake_list, get_
                        get_samplers_list, get_schedulers_list)
 from .deforum_controlnet import controlnet_component_names
 from .general_utils import get_os, substitute_placeholders
+from .output_destination import destination_path
 from .wan_options import WAN_MODE, require_animation_mode
 
 
@@ -841,6 +842,12 @@ def DeforumArgs():
             "value": "Deforum_{timestring}",
             "info": "output images will be placed in a folder with this name ({timestring} token will be replaced) inside the img2img output folder. Supports params placeholders. e.g {seed}, {w}, {h}, {prompts}"
         },
+        "shifter_output_root": {
+            "label": "Output Root",
+            "type": "textbox",
+            "value": "",
+            "info": "Empty = the standard Forge output folder. Or an absolute folder on the computer that runs Forge."
+        },
         "seed_behavior": {
             "label": "Seed behavior",
             "type": "radio",
@@ -1502,7 +1509,7 @@ def pack_args(args_dict, keys_function):
 
 
 def process_args(args_dict_main, run_id):
-    from .settings import load_args, get_effective_shifter_output_root, resolve_shifter_output_root
+    from .settings import load_args, resolve_shifter_output_root
     override_settings_with_file = args_dict_main['override_settings_with_file']
     custom_settings_file = args_dict_main['custom_settings_file']
     if not override_settings_with_file:
@@ -1557,18 +1564,18 @@ def process_args(args_dict_main, run_id):
 
     additional_substitutions = SimpleNamespace(date=time.strftime('%Y%m%d'), time=time.strftime('%H%M%S'))
     current_arg_list = [args, anim_args, video_args, parseq_args, root, additional_substitutions]
-    # Optional shifter_output_root (from the loaded settings JSON): replaces the standard output root for this run only.
-    # Raises ValueError on an invalid/inaccessible path (no silent fallback).
-    shifter_output_root = resolve_shifter_output_root(get_effective_shifter_output_root(override_settings_with_file))
+    # Optional custom output root (Output tab "Output Root" / settings key shifter_output_root, per file in batch mode):
+    # replaces the standard output root for this run only. Raises OutputRootError on an invalid/inaccessible path
+    # (no silent fallback). The effective value is what settings snapshots of this run record.
+    shifter_output_root = resolve_shifter_output_root(args.shifter_output_root)
+    args.shifter_output_root = shifter_output_root or ""
     output_root = shifter_output_root or args_dict_main['outpath_samples']
     if shifter_output_root:
         print(f"shifter_output_root active: {shifter_output_root}")
     full_base_folder_path = os.path.join(os.getcwd(), output_root)
     root.raw_batch_name = args.batch_name
     args.batch_name = substitute_placeholders(args.batch_name, current_arg_list, full_base_folder_path)
-    args.outdir = os.path.join(output_root, str(args.batch_name))
-    args.outdir = os.path.join(os.getcwd(), args.outdir)
-    args.outdir = os.path.realpath(args.outdir)
+    args.outdir = destination_path(output_root, args.batch_name)
 
     default_img = Image.open(os.path.join(pathlib.Path(__file__).parent.absolute(), '114763196.jpg'))
     assert default_img is not None

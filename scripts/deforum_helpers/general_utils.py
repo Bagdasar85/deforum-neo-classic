@@ -24,6 +24,7 @@ from modules.shared import opts
 from torch.hub import download_url_to_file
 
 from .interpolation_io import FrameIOError
+from .output_destination import format_batch_name
 from .rendering.util import log_utils
 
 
@@ -154,16 +155,6 @@ def _get_extension_info():
         return None
 
 
-def custom_placeholder_format(value_dict, placeholder_match):
-    key = placeholder_match.group(1).lower()
-    value = value_dict.get(key, key) or "_"
-    if isinstance(value, dict) and value:
-        first_key = list(value.keys())[0]
-        value = str(value[first_key][0]) if isinstance(value[first_key], list) and value[first_key] else str(
-            value[first_key])
-    return str(value)[:50]
-
-
 def test_long_path_support(base_folder_path):
     long_folder_name = 'A' * 300
     long_path = os.path.join(base_folder_path, long_folder_name)
@@ -182,7 +173,6 @@ def get_max_path_length(base_folder_path):
 
 
 def substitute_placeholders(template, arg_list, base_folder_path):
-    import re
     # Find and update timestring values if resume_from_timestring is True
     resume_from_timestring = next(
         (arg_obj.resume_from_timestring for arg_obj in arg_list if hasattr(arg_obj, 'resume_from_timestring')), False)
@@ -199,17 +189,9 @@ def substitute_placeholders(template, arg_list, base_folder_path):
               for arg_obj in arg_list
               for attr in dir(arg_obj) if not callable(getattr(arg_obj, attr)) and not attr.startswith('__')}
     
-    # FIXED: Properly handle placeholder substitution without leaving stray characters
-    # First, substitute valid placeholders
-    formatted_string = re.sub(r"{(\w+)}", lambda m: custom_placeholder_format(values, m), template)
-    # Then, clean up any remaining invalid placeholders or stray braces
-    # Remove any remaining braces entirely instead of replacing with underscores
-    formatted_string = re.sub(r'[{}]+', '', formatted_string)  # Remove any remaining braces completely
-    formatted_string = re.sub(r'[<>:"/\\|?*\s,]', '_', formatted_string)
-    # Clean up any trailing underscores that might result from the cleaning process
-    formatted_string = formatted_string.rstrip('_')
-    
-    return formatted_string[:max_length]
+    # The formatting itself is shared with the Overview destination preview (output_destination.py); only the path
+    # length limit is applied here, because establishing it probes the file system.
+    return format_batch_name(template, values)[:max_length]
 
 
 def count_files_in_folder(folder_path):

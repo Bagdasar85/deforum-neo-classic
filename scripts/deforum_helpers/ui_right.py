@@ -29,6 +29,7 @@ import os
 import traceback
 from .ui_error_dialog import settings_path_error, error_dialog_html
 from .wan_options import WanDisabledError
+from .ui_output import wire_output_destination
 from .ui_icons import RESULT_TOOL_ICONS, COPY_FLASH_ICONS, button_icon_style
 
 def on_ui_tabs():
@@ -308,7 +309,9 @@ def on_ui_tabs():
                           queue=False, api_name=False)
 
         # Overview-only controls: FPS normalization, Seed random, Append timestring, Performance options.
-        wire_overview_controls(overview)
+        overview_events = wire_overview_controls(overview)
+        wire_output_destination(deforum_interface, components, generate_event,
+                                (load_all_event, paste_load_event, load_video_event), overview_events)
         wire_visibility_refresh(deforum_interface, components['initial_visibility_rules'],
                                 (load_all_event, paste_load_event, load_video_event), error_dialog)
         

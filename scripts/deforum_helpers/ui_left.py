@@ -154,7 +154,7 @@ def setup_deforum_left_side_ui():
             tab_prompts_params = get_tab_prompts(da)  # Prompts tab
             tab_init_params = get_tab_init(d, da, dp)  # Init tab
             controlnet_dict = setup_controlnet_ui()  # ControlNet tab
-            tab_output_params = get_tab_output(da, dv, overview['fps'])  # Output tab (FPS is canonical on Overview)
+            tab_output_params = get_tab_output(da, dv, overview['fps'], d.shifter_output_root)  # Output tab (FPS is canonical on Overview)
             # Advanced contains the specialized tools; Wan imports stay isolated.
             from .ui_elements import get_tab_advanced
             tab_advanced_params = get_tab_advanced(d, da, dp, dw, dfu, dku, enable_wan)

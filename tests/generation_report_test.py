@@ -950,7 +950,7 @@ def test_wan_option_and_settings_contract(ui_facts):
     assert ui_facts["wan_registration"] == [False, "Enable experimental Wan Video integration", ["deforum", "Deforum"]]
     assert ui_facts["option_in_json"] is False
     assert ui_facts["generate_inputs_ordered"] is True
-    assert ui_facts["component_names_count"] == 303
+    assert ui_facts["component_names_count"] == 304
     assert ui_facts["dangling_refs"] == []
     assert bool(ui_facts["wan_fields_visible"]) is enabled
     assert bool(ui_facts["wan_events"]) is enabled
@@ -999,7 +999,10 @@ def test_random_seed_and_append_timestring(ui_facts):
     src = (REPO / "scripts" / "deforum_helpers" / "ui_overview.py").read_text(encoding="utf-8")
     assert 'tooltip="Random seed (-1)"' in src and 'tooltip="Append timestring"' in src
     from scripts.deforum_helpers import ui_icons
-    assert ui_icons.FIELD_BUTTON_ICONS == {"deforum_overview_seed_random": "dice-5", "deforum_overview_append_timestring": "calendar-clock"}
+    assert ui_icons.FIELD_BUTTON_ICONS == {"deforum_overview_seed_random": "dice-5", "deforum_overview_append_timestring": "calendar-clock",
+                                           "deforum_output_root_browse": "folder-open", "deforum_output_root_clear": "x",
+                                           "deforum_overview_copy_output_dir": "clipboard-copy",
+                                           "deforum_overview_open_output_dir": "folder-open"}
     assert all(n in ui_icons.icon_names() for n in ui_icons.FIELD_BUTTON_ICONS.values())
     assert "dice-5" in (REPO / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
 
@@ -1015,5 +1018,5 @@ def test_eta_schedules_live_in_keyframes_sampler_with_conditional_visibility(ui_
         assert "Batch, Resume & Extras" in path, name
 
 
-def test_version_is_1_038():
-    assert (REPO / "VERSION").read_text(encoding="utf-8").strip() == "1.038"
+def test_version_is_1_039():
+    assert (REPO / "VERSION").read_text(encoding="utf-8").strip() == "1.039"

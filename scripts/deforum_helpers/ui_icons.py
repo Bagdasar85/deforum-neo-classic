@@ -165,6 +165,10 @@ RESULT_TOOL_ICONS = {
 FIELD_BUTTON_ICONS = {
     "deforum_overview_seed_random": "dice-5",
     "deforum_overview_append_timestring": "calendar-clock",
+    "deforum_output_root_browse": "folder-open",
+    "deforum_output_root_clear": "x",
+    "deforum_overview_copy_output_dir": "clipboard-copy",
+    "deforum_overview_open_output_dir": "folder-open",
 }
 
 # Temporary Copy report feedback: javascript sets data-neo-flash on the button, only the icon mask changes (size never does).

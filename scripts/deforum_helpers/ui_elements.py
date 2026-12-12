@@ -23,6 +23,7 @@ import gradio as gr
 from modules.ui_components import FormRow, FormColumn, ToolButton
 from .rendering.util import emoji_utils
 from .defaults import get_gradio_html, DeforumAnimPrompts
+from .ui_output import build_output_root_row
 from .gradio_funcs import (upload_vid_to_interpolate, upload_pics_to_interpolate,
                            ncnn_upload_vid_to_upscale, upload_vid_to_depth)
 from .video_audio_utilities import direct_stitch_vid_from_frames
@@ -1733,10 +1734,12 @@ def get_tab_hybrid(da):
     return {k: v for k, v in {**locals(), **vars()}.items()}
 
 
-def get_tab_output(da, dv, fps):
+def get_tab_output(da, dv, fps, output_root_definition):
     """``fps`` is the canonical FPS component owned by the Overview tab (consumed by the Frames to Video and Frame
     Interpolation tools below); it is not created here."""
     with gr.TabItem("Output", elem_id='output_tab'):
+        # Where the generation is written: the canonical component of the shifter_output_root setting (see ui_output.py)
+        shifter_output_root, output_root_browse_btn, output_root_clear_btn = build_output_root_row(output_root_definition)
         # VID OUTPUT ACCORD
         with gr.Accordion('Video Output Settings', open=True):
             with FormColumn():

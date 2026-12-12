@@ -513,6 +513,16 @@ Contact the authors: https://deforum.github.io/
 }
 #tab_deforum_interface .neo-icon-field-btn:hover { background: var(--neo-bg-hover, var(--neo-bg-raised)); border-color: var(--neo-border-strong, var(--neo-border)); }
 
+/* Output Root (Output tab) and Output Directory (Overview): one path field with square action buttons beside it */
+#tab_deforum_interface .neo-row-path { align-items: flex-end; flex-wrap: nowrap !important; }
+#tab_deforum_interface .neo-row-path > .neo-cell { flex: 1 1 0 !important; }
+#tab_deforum_interface .neo-row-path > .neo-icon-field-btn:disabled { opacity: .45; cursor: default; }
+#tab_deforum_interface .neo-output-dir { gap: var(--neo-space-2) !important; }
+#tab_deforum_interface .neo-output-dir code { overflow-wrap: anywhere; user-select: all; }
+#tab_deforum_interface .neo-output-dir .neo-note { margin: 0; }
+#tab_deforum_interface #deforum_overview_copy_output_dir[data-neo-flash="ok"] { color: var(--neo-accent); border-color: var(--neo-accent); }
+#tab_deforum_interface #deforum_overview_copy_output_dir:is([data-neo-flash="fail"], [data-neo-flash="empty"]) { color: #E0848A; border-color: #E0848A; }
+
 /* Control geometry: one height and one corner rule for text-like inputs and buttons */
 #tab_deforum_interface .neo-cell input[type="text"],
 #tab_deforum_interface .neo-cell:not(.neo-slider) input[type="number"] {

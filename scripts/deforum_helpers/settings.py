@@ -28,6 +28,7 @@ from .deforum_controlnet import controlnet_component_names
 from .deprecation_utils import handle_deprecated_settings
 from .wan_options import require_animation_mode
 from .general_utils import get_deforum_version, clean_gradio_path_strings
+from .output_destination import OUTPUT_ROOT_KEY, OutputRootError, normalize_output_root, strip_output_root
 
 
 def get_extension_base_dir():
@@ -45,51 +46,18 @@ def get_keys_to_exclude():
     # image_path and outdir are in use, not to be deleted
     # init_image_box is PIL object not string, so ignore.
 
-# --- shifter_output_root (optional absolute output root, carried from settings JSON to the next generation) ---
-SHIFTER_OUTPUT_ROOT_KEY = "shifter_output_root"
-_UNSET = object()
-_pending_shifter_output_root = None  # WebUI context: set by every Load All Settings, persists until the next load
-_batch_shifter_output_root = _UNSET  # per-file value for override-with-file (batch) runs; never touches the WebUI context
-
-
-def set_pending_shifter_output_root(value):
-    global _pending_shifter_output_root
-    _pending_shifter_output_root = value
-
-
-def set_batch_shifter_output_root(value):
-    global _batch_shifter_output_root
-    _batch_shifter_output_root = value
-
-
-def get_effective_shifter_output_root(use_batch_file):
-    """Raw value for the current run. Batch/override-with-file runs use only their own file's value (no inheritance
-    from the WebUI context); otherwise the WebUI context value is used and stays set for later generations."""
-    global _batch_shifter_output_root
-    batch_value, _batch_shifter_output_root = _batch_shifter_output_root, _UNSET
-    if use_batch_file and batch_value is not _UNSET:
-        return batch_value
-    return _pending_shifter_output_root
-
+# --- shifter_output_root (optional absolute output root) -----------------------------------------------------------
+# One value per settings context, no hidden state: in the WebUI it is the "Output Root" component (saved and loaded like
+# every other setting), in a batch / override-with-file run it is the key of that file (absent = default root).
 
 def resolve_shifter_output_root(value):
-    """None/empty -> None (standard Forge output). Otherwise a validated, normalized absolute directory.
-    Raises ValueError (never falls back silently) when the value is invalid or the directory is not writable."""
+    """Generation-time resolution. None/empty -> None (standard Forge output). Otherwise a validated, normalized absolute
+    directory, created when missing. Raises OutputRootError (never falls back silently) when the value is invalid or the
+    directory is not writable."""
     import tempfile
-    if value is None:
+    path = normalize_output_root(value)
+    if path is None:
         return None
-    if not isinstance(value, str):
-        raise ValueError(f"{SHIFTER_OUTPUT_ROOT_KEY} must be a string path, got {type(value).__name__}")
-    raw = value.strip()
-    if len(raw) >= 2 and raw[0] == raw[-1] == '"':
-        raw = raw[1:-1].strip()
-    if not raw:
-        return None
-    if os.name == 'nt' and not os.path.splitdrive(raw)[0]:
-        raise ValueError(f"{SHIFTER_OUTPUT_ROOT_KEY} must be an absolute path with a drive letter or UNC share: '{value}'")
-    if not os.path.isabs(raw):
-        raise ValueError(f"{SHIFTER_OUTPUT_ROOT_KEY} must be an absolute path: '{value}'")
-    path = os.path.normpath(raw)
     try:
         os.makedirs(path, exist_ok=True)
         if not os.path.isdir(path):
@@ -97,17 +65,25 @@ def resolve_shifter_output_root(value):
         with tempfile.TemporaryFile(dir=path):
             pass  # write-access check
     except Exception as e:
-        raise ValueError(f"{SHIFTER_OUTPUT_ROOT_KEY} '{value}' is invalid or not writable: {e}")
+        raise OutputRootError(f"{OUTPUT_ROOT_KEY} '{value}' is invalid or not writable: {e}")
     return path
+
+
+def output_root_field(value):
+    """A settings file value as the component shows it: absent / null is empty; a wrong type stays visible as text, so
+    the generation rejects it instead of using the default root."""
+    return "" if value is None else value if isinstance(value, str) else str(value)
 
 
 def load_args(args_dict_main, args, anim_args, parseq_args, loop_args, controlnet_args, freeu_args, kohya_hrfix_args, video_args, custom_settings_file, root, run_id, wan_args):
     custom_settings_file = custom_settings_file[run_id]
-    set_batch_shifter_output_root(_UNSET)
     print(f"reading custom settings from {custom_settings_file.name}")
     if not os.path.isfile(custom_settings_file.name):
         print('Custom settings file does not exist. Using in-notebook settings.')
         return
+    # From here the file is the settings context: an unreadable file or a file without the key must not inherit the
+    # output root of the WebUI (or of an earlier batch item).
+    args.shifter_output_root = ""
     with open(custom_settings_file.name, "r") as f:
         try:
             jdata = json.loads(f.read())
@@ -115,7 +91,6 @@ def load_args(args_dict_main, args, anim_args, parseq_args, loop_args, controlne
             return False
         handle_deprecated_settings(jdata)
         require_animation_mode(jdata.get("animation_mode", anim_args.animation_mode))
-        set_batch_shifter_output_root(jdata.get(SHIFTER_OUTPUT_ROOT_KEY))
         for name in vars(wan_args):
             if name in jdata:
                 setattr(wan_args, name, jdata[name])
@@ -193,6 +168,8 @@ def save_settings(*args, **kwargs):
     
     settings_component_names = get_settings_component_names()
     data = {settings_component_names[i]: args[i+1] for i in range(0, len(settings_component_names))}
+    if isinstance(data.get(OUTPUT_ROOT_KEY), str):
+        data[OUTPUT_ROOT_KEY] = strip_output_root(data[OUTPUT_ROOT_KEY])  # "Copy as path" quotes are not part of it
     args_dict = pack_args(data, DeforumArgs)
     anim_args_dict = pack_args(data, DeforumAnimArgs)
     parseq_dict = pack_args(data, ParseqArgs)
@@ -252,8 +229,6 @@ def update_settings_path(path):
 
 def load_all_settings(*args, ui_launch=False, update_path=False, strict=False, **kwargs):
     import gradio as gr
-    if not strict:
-        set_pending_shifter_output_root(None)  # startup/legacy load keeps its existing reset behavior
     settings_path = args[0].strip()
     settings_path = clean_gradio_path_strings(settings_path)
     settings_path = os.path.realpath(settings_path)
@@ -318,16 +293,15 @@ def load_all_settings(*args, ui_launch=False, update_path=False, strict=False, *
 
     require_animation_mode(jdata.get("animation_mode"))
 
-    # Optional field that has no UI component: remember it for the next Generate
-    if not strict:
-        set_pending_shifter_output_root(jdata.get(SHIFTER_OUTPUT_ROOT_KEY))
-    if jdata.get(SHIFTER_OUTPUT_ROOT_KEY):
-        print(f"{SHIFTER_OUTPUT_ROOT_KEY} found in settings: {jdata.get(SHIFTER_OUTPUT_ROOT_KEY)}")
+    if jdata.get(OUTPUT_ROOT_KEY):
+        print(f"{OUTPUT_ROOT_KEY} found in settings: {jdata.get(OUTPUT_ROOT_KEY)}")
 
     result = {}
     for key, default_val in data.items():
         val = jdata.get(key, default_val)
-        if key == 'show_info_on_ui':
+        if key == OUTPUT_ROOT_KEY:
+            val = output_root_field(jdata.get(key))  # a full load without the key clears the previous override
+        elif key == 'show_info_on_ui':
             # Presentation preference, not a generation setting. Keep the legacy field/arity.
             val = False if ui_launch else default_val
         elif key == 'sampler' and isinstance(val, int):
@@ -359,9 +333,6 @@ def load_all_settings(*args, ui_launch=False, update_path=False, strict=False, *
                 val = 'Investigation'
 
         result[key] = val
-
-    if strict:
-        set_pending_shifter_output_root(jdata.get(SHIFTER_OUTPUT_ROOT_KEY))
 
     # Include the settings path in the results
     if ui_launch:

@@ -56,5 +56,9 @@ def init_deforum():
     script_callbacks.on_app_started(lambda demo, app: register_routes(
         app, state, open_folder=util.open_folder, folder_hidden=lambda: bool(getattr(cmd_opts, 'hide_ui_dir_config', False))))
 
+    # native folder dialog of the Output Root field (local browser only, see folder_picker.py)
+    from deforum_helpers.ui_output import register_picker
+    script_callbacks.on_app_started(lambda demo, app: register_picker(app))
+
 init_deforum()
 

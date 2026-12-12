@@ -18,7 +18,8 @@ execution boundaries, the Deforum frontend reads it (javascript/deforum.js) and 
 * interrupt            -> stops diffusion (Forge ``state.interrupt()``), accepted while the job is generating or paused;
 * pause / resume       -> the renderer waits at its next safe boundary (``pause_point``), never touches a Forge flag;
 * cancel interpolation -> sets the cancel token of the running interpolation, never touches the Forge flag;
-* open folder          -> opens the output folder the job established (the browser never sends or receives a path).
+* open folder          -> opens the output folder the job established (the browser never sends a path; the status
+                          reports that folder for display unless directories are hidden).
 
 All are bound to the job id the browser created for its own submit, so a late or repeated request cannot affect another job.
 
@@ -318,6 +319,8 @@ def register_routes(app, state, registry=jobs, open_folder=None, folder_hidden=l
 
     def reply(job_id, accepted=None):
         data = registry.status(job_id, lambda: bool(state.interrupted))
+        # The folder the engine established, shown read-only on Overview; withheld when directories are hidden.
+        data["output_dir"] = None if folder_hidden() else registry.output_dir(job_id)
         if accepted is not None:
             data["accepted"] = accepted
         return data
