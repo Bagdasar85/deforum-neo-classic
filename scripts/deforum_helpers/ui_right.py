@@ -15,7 +15,7 @@
 # Contact the authors: https://deforum.github.io/
 
 from .args import DeforumOutputArgs, get_component_names, get_settings_component_names
-from modules.shared import opts, state
+from modules.shared import cmd_opts, opts
 from modules.ui import create_output_panel, wrap_gradio_call
 from modules.call_queue import wrap_gradio_gpu_call
 from .run_deforum import run_deforum
@@ -47,21 +47,17 @@ def on_ui_tabs():
                 id_part = 'deforum'
                 with gr.Row(elem_id=f"{id_part}_generate_box", variant='compact'):
                     # Hidden at idle by style.css, not by visible=False: Forge's ".hidden" rule would keep it hidden forever.
-                    skip = gr.Button('Pause/Resume', elem_id=f"{id_part}_skip")
+                    pause = gr.Button('Pause', elem_id=f"{id_part}_skip")  # "_skip": Forge's Alt+Enter clicks this id
                     interrupt = gr.Button('Interrupt', elem_id=f"{id_part}_interrupt", visible=True)
                     # Disabled placeholder for every intermediate phase; javascript/deforum.js sets its label.
                     gr.Button('Interrupting...', elem_id=f"{id_part}_interrupting", elem_classes="generate-box-interrupting")
                     cancel_interpolation = gr.Button('Cancel interpolation', elem_id=f"{id_part}_cancel_interpolation")
                     submit = gr.Button('Generate', elem_id=f"{id_part}_generate", variant='primary')
 
-                    skip.click(
-                        fn=lambda: state.skip(),
-                        inputs=[],
-                        outputs=[],
-                    )
-
                     # Client-side only: the button changes at once and the request goes to the extension's own route
                     # (job_lifecycle.py), so it never waits behind the running Generate callback.
+                    pause.click(fn=None, inputs=[], outputs=[], _js="() => { deforumAction.togglePause(); return []; }",
+                                show_progress='hidden')
                     interrupt.click(fn=None, inputs=[], outputs=[], _js="() => { deforumAction.interrupt(); return []; }",
                                     show_progress='hidden')
                     cancel_interpolation.click(fn=None, inputs=[], outputs=[], _js="() => { deforumAction.cancelInterpolation(); return []; }",
@@ -104,6 +100,18 @@ def on_ui_tabs():
                                           visible=False, scale=0, min_width=0, tooltip="Close video")
                     copy_report_btn = gr.Button("Copy report", elem_id='deforum_copy_report_btn', elem_classes=tool_classes + ['neo-icon-btn-copy'],
                                                 variant='secondary', scale=0, min_width=0, tooltip="Copy report")
+                    # Replaces Forge's folder button, which only ever opens the img2img output root. Disabled until
+                    # javascript/deforum.js knows of a generation folder; the browser sends a job id, never a path.
+                    folder_btn = gr.Button("Open Generation Folder", elem_id='deforum_open_generation_folder', variant='secondary',
+                                           visible=not getattr(cmd_opts, 'hide_ui_dir_config', False), interactive=False,
+                                           scale=0, min_width=0, tooltip="Open Generation Folder")
+                folder_btn.click(fn=None, inputs=[], outputs=[], _js="() => { deforumAction.openFolder(); return []; }",
+                                 show_progress='hidden')
+                stock = next((c for c in toolbar.children if getattr(c, 'elem_id', None) == f"{id_part}_open_folder"), None)
+                if stock is not None:  # same place in the toolbar, one visible folder button
+                    stock.visible = False
+                    toolbar.children.remove(folder_btn)
+                    toolbar.children.insert(toolbar.children.index(stock), folder_btn)
                 components['btn'] = btn
                 gr.HTML(button_icon_style(RESULT_TOOL_ICONS, flash_icons=COPY_FLASH_ICONS), elem_id='deforum_toolbar_icon_style', elem_classes=['neo-style-holder'])
 
@@ -180,7 +188,7 @@ def on_ui_tabs():
 
         component_list = [components[name] for name in get_component_names()]
 
-        submit.click(
+        generate_event = submit.click(
                     # DEF-FORGE-LEGACY-RENDER-01: uncaught exceptions in run_deforum made Forge's wrapper return only 3 values
                     # (default extra_outputs=[None, ""] + error html) for these 4 outputs -> "didn't receive enough output values".
                     # [gallery, resume_timestring, generation_info] + error html -> 4. Normal/handled returns are unchanged.
@@ -194,6 +202,9 @@ def on_ui_tabs():
                          html_info                 
                     ],
                 )
+        # Runs once Gradio has delivered (or failed) that callback: only then does Generate become available again.
+        generate_event.then(fn=None, inputs=[], outputs=[], _js="() => { deforumAction.callbackSettled(); return []; }",
+                            show_progress='hidden')
         
         settings_component_list = [components[name] for name in get_settings_component_names()]
         video_settings_component_list = [components[name] for name in list(DeforumOutputArgs().keys())]

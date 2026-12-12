@@ -10,22 +10,27 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-"""Job-scoped lifecycle phase of a Deforum run and the two user stop commands.
+"""Job-scoped lifecycle phase of a Deforum run, the user commands of that run and the folder it writes to.
 
 No Forge imports: pure Python, unit-testable without a Forge installation. ``run_deforum`` reports the phase at its real
-execution boundaries, the Deforum frontend reads it (javascript/deforum.js) and sends the two commands:
+execution boundaries, the Deforum frontend reads it (javascript/deforum.js) and sends the commands:
 
-* interrupt            -> stops diffusion (Forge ``state.interrupt()``), accepted only while the job is generating;
-* cancel interpolation -> sets the cancel token of the running interpolation, never touches the Forge flag.
+* interrupt            -> stops diffusion (Forge ``state.interrupt()``), accepted while the job is generating or paused;
+* pause / resume       -> the renderer waits at its next safe boundary (``pause_point``), never touches a Forge flag;
+* cancel interpolation -> sets the cancel token of the running interpolation, never touches the Forge flag;
+* open folder          -> opens the output folder the job established (the browser never sends or receives a path).
 
-Both are bound to the job id the browser created for its own submit, so a late or repeated request cannot affect another job.
+All are bound to the job id the browser created for its own submit, so a late or repeated request cannot affect another job.
 """
 
+import os
 import threading
-from collections import deque
+from collections import OrderedDict, deque
 
 UNKNOWN = "unknown"          # not started (queued behind another job) or never seen
 GENERATING = "generating"
+PAUSING = "pausing"          # pause accepted, the renderer is still finishing its current render unit
+PAUSED = "paused"            # acknowledged by the renderer: nothing new is scheduled
 STOPPING = "stopping"
 SAVING = "saving"
 FINALIZING = "finalizing"
@@ -34,6 +39,8 @@ CANCELLING = "cancelling"
 DONE = "done"
 
 ROUTE = "/deforum_ui/job"
+PAUSE_POLL_SECONDS = 0.25    # only so a Forge interrupt from outside the registry also ends a pause
+_ACTIVE = (GENERATING, PAUSING, PAUSED)
 
 
 class InterpolationCancelled(Exception):
@@ -45,6 +52,9 @@ class Job:
         self.id = job_id
         self.phase = GENERATING
         self.stop_requested = False
+        self.pause_requested = False
+        self.pausable = None            # None: renderer not started yet, True / False: what it declared
+        self.wake = threading.Event()   # ends the pause wait on resume / interrupt
 
 
 class CancelToken:
@@ -77,6 +87,7 @@ class JobRegistry:
         self._token = None
         self._finished = deque(maxlen=64)
         self._early_stops = deque(maxlen=64)  # interrupt accepted while the job was still queued
+        self._outputs = OrderedDict()   # job id -> output folders it established, latest last (kept after the job ends)
         self._seq = 0
 
     def _set(self, job, phase):
@@ -89,6 +100,7 @@ class JobRegistry:
             job = Job(job_id)
             if job_id in self._finished:
                 self._finished.remove(job_id)
+            self._outputs.pop(job_id, None)
             if job_id in self._early_stops:
                 self._early_stops.remove(job_id)
                 job.stop_requested = True
@@ -107,9 +119,99 @@ class JobRegistry:
         with self._lock:
             if phase == GENERATING:
                 self._token = None
+                job.pausable = None     # each batch item declares it again
                 if job.stop_requested:  # a stop also covers the remaining batch items
                     phase = STOPPING
+                elif job.pause_requested:  # so does a pause that no boundary has honoured yet
+                    phase = PAUSING
             self._set(job, phase)
+
+    def allow_pause(self, job, supported):
+        """Declare whether the renderer about to run has a pause checkpoint."""
+        with self._lock:
+            job.pausable = bool(supported)
+            if not supported:
+                job.pause_requested = False
+            self._set(job, GENERATING if job.phase == PAUSING and not supported else job.phase)
+
+    def request_pause(self, job_id):
+        with self._lock:
+            job = self._current
+            if job is None or job.id != job_id:
+                return False
+            if job.phase in (PAUSING, PAUSED):
+                return True
+            if job.phase != GENERATING or not job.pausable:
+                return False
+            job.pause_requested = True
+            self._set(job, PAUSING)
+            return True
+
+    def request_resume(self, job_id):
+        with self._lock:
+            job = self._current
+            if job is None or job.id != job_id:
+                return False
+            if job.phase in (PAUSING, PAUSED):
+                job.pause_requested = False
+                self._set(job, GENERATING)
+                job.wake.set()
+            return job.phase == GENERATING
+
+    def pause_point(self, interrupted):
+        """Safe checkpoint of a renderer, between render units: waits here while the running job is paused.
+
+        Returns True when the job was stopped while it was paused (the renderer must not start another unit).
+        """
+        with self._lock:
+            job = self._current
+            if job is None or not job.pause_requested:
+                return False
+        waited = False
+        while True:
+            with self._lock:  # state, not the event, decides: resume + pause in quick succession must stay acknowledged
+                if not job.pause_requested or job.stop_requested or interrupted():
+                    break
+                if job.phase != PAUSED:
+                    self._set(job, PAUSED)
+                job.wake.clear()
+            if not waited:
+                waited = True
+                print("\n** PAUSED **")
+            job.wake.wait(PAUSE_POLL_SECONDS)
+        with self._lock:
+            stopped = job.stop_requested or bool(interrupted())
+            job.pause_requested = False
+            if job.phase in (PAUSING, PAUSED):
+                self._set(job, STOPPING if stopped else GENERATING)
+        if waited:
+            print("** STOP REQUESTED **" if stopped else "** RESUMING **")
+        return waited and stopped
+
+    # ---- output folder of a job -----------------------------------------------------------------------------------
+
+    def set_output_dir(self, job, path):
+        with self._lock:
+            paths = self._outputs.setdefault(job.id, [])
+            paths.append(path)
+            self._outputs.move_to_end(job.id)
+            while len(self._outputs) > 64:
+                self._outputs.popitem(last=False)
+            self._seq += 1
+
+    def forget_output_dir(self, path):
+        """The running job removed this (empty) folder again."""
+        with self._lock:
+            job = self._current
+            paths = self._outputs.get(job.id) if job is not None else None
+            if paths and path in paths:
+                paths.remove(path)
+                self._seq += 1
+
+    def output_dir(self, job_id):
+        with self._lock:
+            paths = self._outputs.get(job_id)
+            return paths[-1] if paths else None
 
     def begin_interpolation(self, job):
         """Enter the interpolation phase with a fresh token (a cancel never leaks into a later interpolation or job)."""
@@ -124,11 +226,13 @@ class JobRegistry:
             if job is not None and job.id == job_id:
                 if job.phase == STOPPING:
                     return True
-                if job.phase != GENERATING:
+                if job.phase not in _ACTIVE:
                     return False
                 interrupt()  # under the lock: it cannot land after the job has left the generating phase
                 job.stop_requested = True
+                job.pause_requested = False
                 self._set(job, STOPPING)
+                job.wake.set()
                 return True
             if job_id in self._finished:
                 return False
@@ -156,7 +260,7 @@ class JobRegistry:
             if job is not None and job.id == job_id:
                 phase = job.phase
                 # Stopped by something else (Forge API, hotkey of another tab): show it truthfully.
-                if phase == GENERATING and interrupted is not None and interrupted():
+                if phase in _ACTIVE and interrupted is not None and interrupted():
                     phase = STOPPING
             elif job_id in self._finished:
                 phase = DONE
@@ -164,16 +268,19 @@ class JobRegistry:
                 phase = STOPPING
             else:
                 phase = UNKNOWN
-            return {"id": job_id, "phase": phase, "seq": self._seq}
+            return {"id": job_id, "phase": phase, "seq": self._seq,
+                    "can_pause": job.pausable if job is not None and job.id == job_id else None,
+                    "folder": bool(self._outputs.get(job_id))}
 
 
 jobs = JobRegistry()
 
 
-def register_routes(app, state, registry=jobs):
-    """Status and command endpoints. Plain routes on the event loop: they never wait in the Gradio / GPU queue.
+def register_routes(app, state, registry=jobs, open_folder=None, folder_hidden=lambda: False):
+    """Status and command endpoints. Plain routes outside the Gradio / GPU queue: they answer while a job is rendering.
 
-    The random task id created by the submitting browser is the capability: without it nothing can be read or stopped.
+    The random task id created by the submitting browser is the capability: without it nothing can be read or done.
+    ``open_folder`` is the platform's folder opener; ``folder_hidden`` mirrors Forge's ``--hide-ui-dir-config``.
     """
     from fastapi import Body
 
@@ -199,6 +306,37 @@ def register_routes(app, state, registry=jobs):
         accepted = job_id.startswith("task(") and registry.request_cancel_interpolation(job_id)
         return reply(job_id, accepted)
 
+    async def pause(body: dict = Body(...)):
+        job_id = str(body.get("id") or "")
+        accepted = job_id.startswith("task(") and registry.request_pause(job_id)
+        return reply(job_id, accepted)
+
+    async def resume(body: dict = Body(...)):
+        job_id = str(body.get("id") or "")
+        accepted = job_id.startswith("task(") and registry.request_resume(job_id)
+        return reply(job_id, accepted)
+
+    def open_job_folder(body: dict = Body(...)):  # sync: the file manager call runs in the thread pool
+        job_id = str(body.get("id") or "")
+        path = registry.output_dir(job_id) if job_id.startswith("task(") else None
+        if folder_hidden() or open_folder is None:
+            error = "Opening folders is disabled on this server."
+        elif path is None:
+            error = "No generation folder is known for this result (for example after a server restart)."
+        elif not os.path.isdir(path):
+            error = "The generation folder no longer exists; it was moved, renamed or deleted."
+        else:
+            try:
+                open_folder(path)
+                return {"opened": True}
+            except Exception as exc:
+                print(f"Deforum: could not open the generation folder {path}: {exc}")
+                error = "The folder could not be opened; see the server console."
+        return {"opened": False, "error": error}
+
     app.add_api_route(ROUTE, job_status, methods=["GET"])
     app.add_api_route(ROUTE + "/interrupt", interrupt, methods=["POST"])
     app.add_api_route(ROUTE + "/cancel-interpolation", cancel_interpolation, methods=["POST"])
+    app.add_api_route(ROUTE + "/pause", pause, methods=["POST"])
+    app.add_api_route(ROUTE + "/resume", resume, methods=["POST"])
+    app.add_api_route(ROUTE + "/open-folder", open_job_folder, methods=["POST"])

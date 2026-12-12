@@ -249,7 +249,8 @@ Contact the authors: https://deforum.github.io/
 	color: var(--button-secondary-text-color);
 }
 /* Disabled intermediate states stay opaque so the covered Generate button does not show through. */
-#tab_deforum_interface #deforum_generate_box > button#deforum_interrupting:disabled {
+#tab_deforum_interface #deforum_generate_box > button#deforum_interrupting:disabled,
+#tab_deforum_interface #deforum_generate_box > button#deforum_skip:disabled {
 	opacity: 1;
 	cursor: default;
 	background: var(--button-secondary-background-fill);
@@ -608,6 +609,7 @@ Contact the authors: https://deforum.github.io/
 	mask-size: contain;
 }
 #tab_deforum_interface #image_buttons_deforum > button:hover:not(:disabled) { background: var(--neo-bg-hover); color: var(--neo-accent); }
+#tab_deforum_interface #image_buttons_deforum > button:disabled { opacity: .45; cursor: default; }
 #tab_deforum_interface #image_buttons_deforum > button:focus:not(:focus-visible) { outline: none; }
 #tab_deforum_interface #image_buttons_deforum > button:focus-visible {
 	outline: 2px solid var(--neo-accent);

@@ -47,6 +47,7 @@ class _Finder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
         if spec.name == "modules.shared":
             m.opts.data = {}; m.opts.outdir_img2img_samples = "out"
             m.sd_model = FakeInitialModel()
+            m.cmd_opts.hide_ui_dir_config = False
             if WAN_SETTING is not None:
                 m.opts.data["deforum_enable_experimental_wan"] = WAN_ENABLED
         elif spec.name == "modules.paths_internal":
@@ -99,6 +100,18 @@ def _button_click(self, *a, _js=None, **k):  # Forge's "_js" keyword is Gradio's
 
 
 gr.Button.click = _button_click
+
+_Dependency = gr.events.Dependency
+
+
+class _ForgeDependency(_Dependency):  # Forge also accepts "_js" on .then()
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        then = self.then
+        self.then = lambda *ta, _js=None, **tk: then(*ta, **({**tk, "js": _js} if _js else tk))
+
+
+gr.events.Dependency = _ForgeDependency
 
 import scripts.deforum_helpers.ui_right as ur
 

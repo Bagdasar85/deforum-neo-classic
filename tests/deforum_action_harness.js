@@ -5,7 +5,7 @@ const path = require('path');
 const vm = require('vm');
 
 const buttons = {};
-for (const name of ['generate', 'interrupt', 'interrupting', 'cancel_interpolation', 'skip']) {
+for (const name of ['generate', 'interrupt', 'interrupting', 'cancel_interpolation', 'skip', 'open_generation_folder']) {
     const classes = new Set();
     buttons['deforum_' + name] = {
         style: {}, disabled: false, textContent: name, title: '',
@@ -21,7 +21,9 @@ class XHR {
 }
 let timers = [];
 let progressEnd = null;
+const alerts = [];
 const context = {
+    alert: (message) => alerts.push(message),
     XMLHttpRequest: XHR,
     setTimeout: (fn) => { timers.push(fn); return timers.length; },
     clearTimeout: (id) => { if (id) timers[id - 1] = null; },
@@ -37,18 +39,24 @@ vm.createContext(context);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'javascript', 'deforum.js'), 'utf8'), context);
 const action = context.deforumAction;
 
+const pauseView = () => {
+    const b = buttons.deforum_skip;
+    return b.style.display === 'block' ? [b.textContent, !b.disabled] : null;
+};
 const view = () => {
     const shown = ['interrupt', 'interrupting', 'cancel_interpolation'].filter((n) => buttons['deforum_' + n].style.display === 'block');
-    if (!shown.length) return {button: null, generate: !buttons.deforum_generate.disabled, pause: buttons.deforum_skip.style.display === 'block'};
+    if (!shown.length) return {button: null, generate: !buttons.deforum_generate.disabled, pause: pauseView()};
     const b = buttons['deforum_' + shown[0]];
     return {button: shown[0], count: shown.length, label: b.textContent, enabled: !b.disabled, generate: !buttons.deforum_generate.disabled,
-            pause: buttons.deforum_skip.style.display === 'block', full: b.classList.contains('neo-action-full')};
+            pause: pauseView(), full: b.classList.contains('neo-action-full')};
 };
+const folderEnabled = () => !buttons.deforum_open_generation_folder.disabled;
 const pending = (method, part = '') => requests.filter((r) => !r.done && r.method === method && r.url.includes(part));
 const tick = () => { const run = timers; timers = []; run.forEach((fn) => fn && fn()); };
 let seq = 0;
-const state = (id, phase, extra = {}) => ({id, phase, seq: ++seq, ...extra});
-const poll = (id, phase) => { if (!pending('GET').length) tick(); pending('GET').pop().answer(state(id, phase)); };
+const state = (id, phase, extra = {}) => ({id, phase, seq: ++seq, can_pause: true, folder: false, ...extra});
+const poll = (id, phase, extra) => { if (!pending('GET').length) tick(); pending('GET').pop().answer(state(id, phase, extra)); };
+const answer = (part, data, status) => pending('POST', part)[0].answer(data, status);
 
 const facts = {};
 const id = context.submit_deforum(null, 'x')[0];
@@ -91,6 +99,8 @@ action.cancelInterpolation();
 pending('POST')[0].answer(state(id, 'cancelling', {accepted: true}));
 facts.cancelling = view();
 poll(id, 'done');
+facts.done_not_settled = view();                 // Gradio has not delivered the callback yet
+action.callbackSettled();
 facts.done = view();
 
 // next job: answers belonging to the previous one are ignored
@@ -103,4 +113,88 @@ progressEnd();
 facts.second_progress_end = view();
 poll(second, 'unknown');                         // never reached Python (or server restarted)
 facts.second_unknown_after_end = view();
+action.callbackSettled();
+
+// ---- pause / resume ------------------------------------------------------------------------------------------------
+const third = context.submit_deforum(null, 'x')[0];
+poll(third, 'generating', {can_pause: null});    // model still loading
+facts.preparing = view();
+action.togglePause();                            // not pausable yet: nothing is sent
+facts.posts_preparing = pending('POST').length;
+poll(third, 'generating');
+facts.running = view();
+action.togglePause();
+facts.pause_clicked = view();
+action.togglePause();
+facts.pause_posts = pending('POST', '/pause').length;
+poll(third, 'generating');
+facts.pause_stale_poll = view();
+answer('/pause', state(third, 'pausing', {accepted: true}));
+facts.pausing = view();
+poll(third, 'paused');
+facts.paused = view();
+action.togglePause();
+facts.resume_clicked = view();
+answer('/resume', state(third, 'generating', {accepted: true}));
+facts.resumed = view();
+action.togglePause();                            // second cycle
+answer('/pause', state(third, 'paused', {accepted: true}));
+action.togglePause();
+answer('/resume', null, 500);                    // failed request: back to the authoritative state
+facts.resume_failed = view();
+action.togglePause();
+answer('/resume', state(third, 'generating', {accepted: true}));
+action.togglePause();                            // pause unanswered ...
+action.interrupt();                              // ... Interrupt overtakes it
+facts.interrupt_over_pause = view();
+facts.posts_overtaken = pending('POST').map((r) => r.url.split('/').pop());
+answer('/pause', state(third, 'pausing', {accepted: true}));
+facts.after_old_pause_answer = view();
+answer('/interrupt', state(third, 'stopping', {accepted: true}));
+facts.stopping_from_pause = view();
+poll(third, 'done');
+action.callbackSettled();
+
+const fourth = context.submit_deforum(null, 'x')[0];
+poll(fourth, 'paused');
+facts.next_paused = view();
+action.interrupt();
+facts.interrupt_while_paused = view();
+answer('/interrupt', state(fourth, 'stopping', {accepted: true}));
+poll(fourth, 'done');
+action.callbackSettled();
+facts.after_interrupted_pause = view();
+
+const unsupported = context.submit_deforum(null, 'x')[0];
+facts.fresh_job = view();
+poll(unsupported, 'generating', {can_pause: false});
+facts.unsupported = view();
+action.togglePause();
+facts.posts_unsupported = pending('POST').length;
+action.callbackSettled();                        // callback delivered before the status said done
+facts.settled_first = view();
+poll(unsupported, 'done');
+facts.settled_then_done = view();
+
+// ---- generation folder ---------------------------------------------------------------------------------------------
+action.openFolder();                             // nothing established so far
+facts.folder_none = [folderEnabled(), pending('POST').length];
+const a = context.submit_deforum(null, 'x')[0];
+facts.folder_new_job = folderEnabled();
+poll(a, 'generating', {folder: true});
+facts.folder_running = folderEnabled();
+action.openFolder();
+facts.folder_request = pending('POST', '/open-folder')[0].body;
+answer('/open-folder', {opened: true});
+poll(a, 'done', {folder: true});
+action.callbackSettled();
+const b = context.submit_deforum(null, 'x')[0];  // next job: the displayed result stays until it has its own folder
+action.openFolder();
+facts.folder_previous = [folderEnabled(), pending('POST', '/open-folder')[0].body.id === a];
+answer('/open-folder', {opened: false, error: 'gone'});
+facts.folder_alerts = alerts.slice();
+poll(b, 'done');                                 // ran, established nothing: no fallback to the older folder
+action.callbackSettled();
+facts.folder_after_empty_job = [folderEnabled(), b !== a];
+facts.ids = {a, b};
 console.log(JSON.stringify(facts));

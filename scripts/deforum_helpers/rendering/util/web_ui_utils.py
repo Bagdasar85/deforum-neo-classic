@@ -1,11 +1,7 @@
-import time
-
 # noinspection PyUnresolvedReferences
 from deforum_api import JobStatusTracker
 # noinspection PyUnresolvedReferences
 from modules.shared import state
-
-WEB_UI_SLEEP_DELAY = 0.1
 
 
 def init_job(data):
@@ -17,12 +13,6 @@ def update_job(data, i):
     max_frames = data.args.anim_args.max_frames
     state.job = f"frame {frame}/{max_frames}"
     state.job_no = frame + 1
-    if state.skipped:
-        print("\n** PAUSED **")
-        state.skipped = False
-        while not state.skipped and not state.interrupted:  # an interrupt must also end a pause
-            time.sleep(WEB_UI_SLEEP_DELAY)
-        print("** STOP REQUESTED **" if state.interrupted else "** RESUMING **")
 
 
 def update_status_tracker(data, i):

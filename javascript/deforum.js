@@ -16,24 +16,35 @@
 Contact the authors: https://deforum.github.io/
 */
 
-// One contextual action in the Generate button area, driven by the job phase reported by Python (job_lifecycle.py).
+// Generate area and generation folder button, driven by the job state reported by Python (job_lifecycle.py).
 // A click switches the button at once; the backend answer then confirms or reverts it.
 var deforumAction = (function () {
     const ROUTE = './deforum_ui/job';
     const POLL_MS = 400;
+    const interrupt = {button: 'interrupt', label: 'Interrupt', enabled: true};
     const VIEWS = {
-        generating: {button: 'interrupt', label: 'Interrupt', enabled: true, pause: true},
+        generating: {...interrupt, pause: {label: 'Pause', enabled: true}},
+        pausing: {...interrupt, pause: {label: 'Pausing\u2026'}},
+        paused: {...interrupt, pause: {label: 'Resume', enabled: true}},
+        resuming: {...interrupt, pause: {label: 'Resuming\u2026'}},
         stopping: {button: 'interrupting', label: 'Interrupting\u2026'},
         saving: {button: 'interrupting', label: 'Saving frames\u2026'},
         finalizing: {button: 'interrupting', label: 'Finalizing video\u2026'},
         interpolating: {button: 'cancel_interpolation', label: 'Cancel interpolation', enabled: true},
         cancelling: {button: 'interrupting', label: 'Cancelling\u2026'},
+        finishing: {button: 'interrupting', label: 'Finishing\u2026'},  // job over, Gradio still delivering its result
     };
     let job = null;
+    let shownFolder = null;  // id of the job whose folder belongs to the displayed result
+
+    const byId = (name) => gradioApp().getElementById('deforum_' + name);
+    const folderTarget = () => (job && job.folder ? job.id : shownFolder);
 
     function render(phase) {
         const view = VIEWS[phase];  // undefined: idle
-        const byId = (name) => gradioApp().getElementById('deforum_' + name);
+        // canPause: null until the renderer declares it, false for a renderer without a pause checkpoint.
+        const canPause = job ? job.canPause : null;
+        const pauseView = view && view.pause && !(phase === 'generating' && canPause === false) ? view.pause : null;
         ['interrupt', 'interrupting', 'cancel_interpolation'].forEach((name) => {
             const button = byId(name);
             if (!button) return;
@@ -43,12 +54,21 @@ var deforumAction = (function () {
             if (!active) return;
             button.textContent = view.label;
             button.title = view.label;
-            button.classList.toggle('neo-action-full', !view.pause);
+            button.classList.toggle('neo-action-full', !pauseView);
         });
         const pause = byId('skip');
-        if (pause) pause.style.display = view && view.pause ? 'block' : 'none';
+        if (pause) {
+            pause.style.display = pauseView ? 'block' : 'none';
+            pause.disabled = !(pauseView && pauseView.enabled && (phase !== 'generating' || canPause === true));
+            if (pauseView) {
+                pause.textContent = pauseView.label;
+                pause.title = pauseView.label;
+            }
+        }
         const generate = byId('generate');
         if (generate) generate.disabled = !!view;  // also blocks Ctrl+Enter from queueing an overlapping job
+        const folder = byId('open_generation_folder');
+        if (folder) folder.disabled = !folderTarget();
     }
 
     function http(method, url, body, done) {
@@ -68,19 +88,38 @@ var deforumAction = (function () {
 
     function finish() {
         clearTimeout(job.timer);
+        // A job that ran replaces the displayed result; one that never ran leaves the previous one in place.
+        if (job.seen) shownFolder = job.folder ? job.id : null;
         job = null;
         render('idle');
     }
 
+    // Generate returns only when the job is over AND Gradio has delivered the callback of its submit.
+    function settle(current) {
+        if (current.settled) finish();
+        else render('finishing');
+    }
+
     function apply(current, data) {
         if (job !== current || data.id !== current.id) return;  // response of an earlier job
+        if (data.phase === 'done') {
+            current.done = current.seen = true;
+            current.folder = !!data.folder;
+            settle(current);
+            return;
+        }
         // Forge's progress bar ended and Python knows nothing about the job: it never ran (or the server restarted).
-        if (data.phase === 'done' || (data.phase === 'unknown' && current.ended)) { finish(); return; }
+        if (data.phase === 'unknown' && current.ended) { finish(); return; }
         if (data.seq < current.seq) return;  // out of order
         current.seq = data.seq;
-        if (data.phase !== 'unknown') current.phase = data.phase;  // unknown: still queued
+        if (data.phase !== 'unknown') {  // unknown: still queued
+            current.seen = true;
+            current.phase = data.phase;
+            current.canPause = data.can_pause;
+            current.folder = !!data.folder;
+        }
         // Until the command is answered, a poll that still shows the old phase must not undo the immediate change.
-        if (current.pending && current.phase === current.pending.from) return;
+        if (current.pending && current.pending.from.includes(current.phase)) return;
         render(current.phase);
     }
 
@@ -108,21 +147,28 @@ var deforumAction = (function () {
 
     function command(path, from, optimistic) {
         const current = job;
-        if (!current || current.pending || current.phase !== from) return;  // repeated or late click
-        current.pending = {from: from};
+        if (!current || current.done || !from.includes(current.phase)) return;  // late click
+        // One command at a time; Interrupt may overtake a pause / resume that is still unanswered.
+        if (current.pending && (path !== '/interrupt' || current.pending.path === path)) return;
+        const mine = current.pending = {path: path, from: from};
         render(optimistic);
         http('POST', ROUTE + path, {id: current.id}, (data) => {
-            current.pending = null;
             if (job !== current) return;
+            const latest = current.pending === mine;
+            if (latest) current.pending = null;
             if (data) apply(current, data);
-            if (job === current) render(current.phase);  // rejected or failed: back to the authoritative state
+            if (latest && job === current && !current.done) render(current.phase);  // rejected or failed: authoritative state
         });
     }
 
     return {
         start(id) {
-            if (job) clearTimeout(job.timer);
-            job = {id: id, phase: 'generating', seq: 0, failures: 0, ended: false, pending: null, polling: false, timer: null};
+            if (job) {
+                clearTimeout(job.timer);
+                if (job.folder) shownFolder = job.id;
+            }
+            job = {id: id, phase: 'generating', seq: 0, failures: 0, ended: false, settled: false, done: false, seen: false,
+                   canPause: null, folder: false, pending: null, polling: false, timer: null};
             render(job.phase);
             poll(job);
         },
@@ -132,8 +178,28 @@ var deforumAction = (function () {
             job.ended = true;
             poll(job);
         },
-        interrupt() { command('/interrupt', 'generating', 'stopping'); },
-        cancelInterpolation() { command('/cancel-interpolation', 'interpolating', 'cancelling'); },
+        // Gradio has delivered (or failed) the Generate callback.
+        callbackSettled() {
+            if (!job) return;
+            job.settled = true;
+            if (job.done) finish();
+            else poll(job);
+        },
+        interrupt() { command('/interrupt', ['generating', 'pausing', 'paused'], 'stopping'); },
+        togglePause() {
+            if (!job) return;
+            if (job.phase === 'paused') command('/resume', ['paused'], 'resuming');
+            else if (job.canPause) command('/pause', ['generating'], 'pausing');
+        },
+        cancelInterpolation() { command('/cancel-interpolation', ['interpolating'], 'cancelling'); },
+        openFolder() {
+            const id = folderTarget();
+            if (!id) return;
+            http('POST', ROUTE + '/open-folder', {id: id}, (data) => {
+                if (!data) alert('The generation folder could not be opened: the server did not answer.');
+                else if (!data.opened) alert(data.error);
+            });
+        },
     };
 })();
 

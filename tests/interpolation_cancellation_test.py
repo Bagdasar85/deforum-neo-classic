@@ -121,7 +121,7 @@ def test_routes():
     state.interrupt = lambda: setattr(state, "interrupted", True)
     lc.register_routes(app, state, reg)
     lc.register_routes(app, state, reg)  # UI reload: registered once
-    assert len([r for r in app.routes if r.path.startswith(lc.ROUTE)]) == 3
+    assert len([r for r in app.routes if r.path.startswith(lc.ROUTE)]) == 6
     client = TestClient(app)
     job = reg.start("task(a)")
     assert client.get(lc.ROUTE, params={"id": "task(a)"}).json()["phase"] == "generating"
@@ -145,13 +145,14 @@ def test_action_button_transitions():
     assert proc.returncode == 0, proc.stderr
     f = json.loads(proc.stdout)
 
-    def disabled(label, pause=False):
-        return {"button": "interrupting", "count": 1, "label": label, "enabled": False, "generate": False, "pause": pause, "full": True}
+    def disabled(label):
+        return {"button": "interrupting", "count": 1, "label": label, "enabled": False, "generate": False, "pause": None, "full": True}
 
-    interrupt = {"button": "interrupt", "count": 1, "label": "Interrupt", "enabled": True, "generate": False, "pause": True, "full": False}
+    interrupt = {"button": "interrupt", "count": 1, "label": "Interrupt", "enabled": True, "generate": False,
+                 "pause": ["Pause", False], "full": False}  # pause stays disabled until the renderer declares it
     cancel = {"button": "cancel_interpolation", "count": 1, "label": "Cancel interpolation", "enabled": True, "generate": False,
-              "pause": False, "full": True}
-    idle = {"button": None, "generate": True, "pause": False}
+              "pause": None, "full": True}
+    idle = {"button": None, "generate": True, "pause": None}
     assert f["submitted"] == f["queued"] == interrupt
     assert f["clicked"] == disabled("Interrupting…")  # immediately, before any backend answer
     assert f["posts_after_repeat"] == 1
@@ -162,8 +163,9 @@ def test_action_button_transitions():
     assert f["cancel_clicked"] == disabled("Cancelling…") and f["cancel_posts"] == 1
     assert f["cancel_failed"] == f["cancel_rejected"] == cancel
     assert f["cancelling"] == disabled("Cancelling…")
+    assert f["done_not_settled"] == disabled("Finishing…")  # Generate waits for Gradio's callback
     assert f["done"] == idle
-    assert f["other_job_answer"] == interrupt and f["second_progress_end"] == interrupt
+    assert f["other_job_answer"] == interrupt and f["second_progress_end"] == {**interrupt, "pause": ["Pause", True]}
     assert f["second_unknown_after_end"] == idle
 
 

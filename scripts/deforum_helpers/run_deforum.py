@@ -65,6 +65,7 @@ def _discard_output(root, job_id, writer_confirmed):
         ram_frames = bool(getattr(root, "frames_cache", None))
         if not discard_failed_output(ownership, writer_confirmed, ram_frames_present=ram_frames):
             return False
+        job_registry.forget_output_dir(ownership.path)
         if job_id is not None:
             JobStatusTracker().update_output_info(job_id, outdir=None, timestring=getattr(root, "timestring", None))
         print("Deforum: no results were produced, the empty output folder of this attempt was removed.")
@@ -215,6 +216,8 @@ def _run_deforum(job, *args):
             print("*END OF TRACEBACK*\nUser friendly error message:")
             print(f"Error: {e}. Please, check your prompts with a JSON validator.")
             return None, None, None, _failed_report_html(timing, "Invalid arguments (check your prompts with a JSON validator); details in the console")
+        if args_loaded_ok is not False:
+            job_registry.set_output_dir(job, args.outdir)  # the folder "Open Generation Folder" opens for this job
         if args_loaded_ok is False:
             if times_to_run > 1:
                 print(f"{ORANGE}WARNING:{RESET_COLOR} skipped running from the following setting file, as it contains an invalid JSON: {os.path.basename(args_dict['custom_settings_file'][i].name)}")
@@ -268,6 +271,8 @@ def _run_deforum(job, *args):
         writer_confirmed = True  # no PNG writer -> no background writes; with a writer only a True shutdown() confirms it
         try:  # dispatch to appropriate renderer
             JobStatusTracker().update_phase(job_id, DeforumJobPhase.GENERATING)
+            # These modes render through a loop with a pause checkpoint (job_lifecycle.pause_point); Wan has none.
+            job_registry.allow_pause(job, anim_args.animation_mode in ('2D', '3D', 'Video Input', 'Interpolation'))
             JobStatusTracker().update_output_info(job_id, outdir=args.outdir, timestring=root.timestring)
             timing.start('render_loop')  # Render Loop: renderer dispatch (incl. PNG writer setup) until the renderer returns
             cond_enabled = get_conditioning_cache_option(shared.opts)

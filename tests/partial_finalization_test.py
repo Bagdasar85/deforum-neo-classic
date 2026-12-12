@@ -423,8 +423,9 @@ def test_render_generate_results_are_checked_before_use():
     for pos in calls:
         following = src[pos:].split("\n", 3)
         assert " is None" in following[1] or " is None" in following[2]  # None checked before image processing
-    assert "if state.interrupted:" in src.split("while frame_idx < anim_args.max_frames:")[1][:300]
-    assert "while not state.skipped and not state.interrupted" in src
+    boundary = src.split("while frame_idx < anim_args.max_frames:")[1][:300]
+    assert "if job_registry.pause_point(lambda: state.interrupted) or state.interrupted:" in boundary
+    assert "state.skipped" not in src  # Forge's Skip flag is no longer a pause signal
     # a confirmed stop ends the frame before any further diffusion
     assert re.search(r"if state\.interrupted:[^\n]*\n\s+break\n\n\s+# generation\n\s+image = generate", src)
 

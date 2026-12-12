@@ -22,7 +22,6 @@ import numexpr
 import gc
 import random
 import PIL
-import time
 from PIL import Image, ImageOps
 from .generate import generate, isJson
 from .noise import add_noise
@@ -44,6 +43,7 @@ from .settings import save_settings_from_animation_run
 from .deforum_controlnet import unpack_controlnet_vids, is_controlnet_enabled
 from .subtitle_handler import init_srt_file, write_frame_subtitle, format_animation_params
 from .resume import get_resume_vars
+from .job_lifecycle import jobs as job_registry
 from .masks import do_overlay_mask
 from .prompt import prepare_prompt
 from modules.shared import opts, cmd_opts, state, sd_model
@@ -247,8 +247,8 @@ def render_animation(args, anim_args, video_args, parseq_args, loop_args, contro
     last_preview_frame = 0
 
     while frame_idx < anim_args.max_frames:
-        # Cooperative stop: checked at the frame boundary, before any new work starts. Saved frames are kept.
-        if state.interrupted:
+        # Pause and cooperative stop: checked at the frame boundary, before any new work starts. Saved frames are kept.
+        if job_registry.pause_point(lambda: state.interrupted) or state.interrupted:
             print("Deforum: stop requested, finishing with the frames generated so far.")
             break
 
@@ -256,16 +256,6 @@ def render_animation(args, anim_args, video_args, parseq_args, loop_args, contro
 
         state.job = f"frame {frame_idx + 1}/{anim_args.max_frames}"
         state.job_no = frame_idx + 1
-
-        if state.skipped:
-            print("\n** PAUSED **")
-            state.skipped = False
-            while not state.skipped and not state.interrupted:  # an interrupt must also end a pause
-                time.sleep(0.1)
-            if state.interrupted:
-                print("Deforum: stop requested while paused, finishing with the frames generated so far.")
-                break
-            print("** RESUMING **")
 
         print(f"\033[36mAnimation frame: \033[0m{frame_idx}/{anim_args.max_frames}  ")
 

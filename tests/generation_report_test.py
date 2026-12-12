@@ -743,11 +743,13 @@ def test_ui_single_toolbar_row(ui_facts):
     assert ui_facts["toolbar_count"] == 1 and ui_facts["video_controls_row_present"] is False
     kids = ui_facts["toolbar_children"]
     stock = ["deforum_open_folder", "save_deforum", "save_zip_deforum", "deforum_send_to_img2img", "deforum_send_to_inpaint", "deforum_send_to_extras"]
-    assert kids[:6] == stock  # Forge's own buttons keep their ids and order
-    assert kids[6:] == ["deforum_show_video_btn", "deforum_update_video_btn", "deforum_close_video_btn", "deforum_copy_report_btn"]
+    # The Deforum folder button sits where Forge's (now hidden) one is; Forge's own buttons keep their ids and order.
+    assert kids[:7] == ["deforum_open_generation_folder"] + stock
+    assert kids[7:] == ["deforum_show_video_btn", "deforum_update_video_btn", "deforum_close_video_btn", "deforum_copy_report_btn"]
     btns = ui_facts["toolbar_buttons"]
-    assert [btns[k]["visible"] for k in kids[6:]] == [True, False, False, True]
-    assert [btns[k]["value"] for k in kids[6:]] == ["Show video", "Update video", "Close video", "Copy report"]
+    assert btns["deforum_open_folder"]["visible"] is False and btns["deforum_open_generation_folder"]["visible"] is True
+    assert [btns[k]["visible"] for k in kids[7:]] == [True, False, False, True]
+    assert [btns[k]["value"] for k in kids[7:]] == ["Show video", "Update video", "Close video", "Copy report"]
 
 
 def test_ui_video_buttons_wiring(ui_facts):
@@ -988,5 +990,5 @@ def test_eta_schedules_live_in_keyframes_sampler_with_conditional_visibility(ui_
         assert "Batch, Resume & Extras" in path, name
 
 
-def test_version_is_1_034():
-    assert (REPO / "VERSION").read_text(encoding="utf-8").strip() == "1.034"
+def test_version_is_1_035():
+    assert (REPO / "VERSION").read_text(encoding="utf-8").strip() == "1.035"

@@ -211,7 +211,7 @@ def _run_deforum_helpers(tracker):
                        for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in wanted)
     ns = {"discard_failed_output": ol.discard_failed_output, "failure_report": gr.failure_report,
           "save_report_json": gr.save_report_json, "JobTiming": gr.JobTiming, "JobStatusTracker": lambda: tracker,
-          "ORANGE": "", "RESET_COLOR": ""}
+          "job_registry": SimpleNamespace(forget_output_dir=lambda path: None), "ORANGE": "", "RESET_COLOR": ""}
     exec(source, ns)
     return ns
 

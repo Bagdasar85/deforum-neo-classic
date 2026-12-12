@@ -15,7 +15,6 @@
 # Contact the authors: https://deforum.github.io/
 
 import os
-import time
 import pathlib
 import re
 import numexpr
@@ -30,6 +29,7 @@ from .animation_key_frames import DeformAnimKeys
 from .parseq_adapter import ParseqAdapter
 from .save_images import save_image
 from .settings import save_settings_from_animation_run
+from .job_lifecycle import jobs as job_registry
 
 def render_input_video(args, anim_args, video_args, parseq_args, loop_args, controlnet_args, freeu_args, kohya_hrfix_args, root):
     # create a folder for the video input frames to live in
@@ -136,16 +136,8 @@ def render_interpolation(args, anim_args, video_args, parseq_args, loop_args, co
         state.job = f"frame {frame_idx + 1}/{anim_args.max_frames}"
         state.job_no = frame_idx + 1
         
-        if state.interrupted:
+        if job_registry.pause_point(lambda: state.interrupted) or state.interrupted:
             break
-        if state.skipped:
-            print("\n** PAUSED **")
-            state.skipped = False
-            while not state.skipped and not state.interrupted:  # an interrupt must also end a pause
-                time.sleep(0.1)
-            if state.interrupted:
-                break
-            print("** RESUMING **")
         
         # grab inputs for current frame generation
         args.prompt = prompt_to_print

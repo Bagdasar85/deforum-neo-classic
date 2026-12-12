@@ -10,6 +10,7 @@ from . import img_2_img_tubes
 from .data.frame import KeyFrameDistribution, DiffusionFrame
 from .data.render_data import RenderData
 from .data.taqaddumat import Taqaddumat
+from ..job_lifecycle import jobs as job_registry
 from .util import filename_utils, image_utils, log_utils, memory_utils, subtitle_utils, web_ui_utils
 
 IS_USE_PROFILER = False
@@ -57,6 +58,9 @@ def run_render_animation(data: RenderData, frames: List[DiffusionFrame]):
             data.images.before_previous = data.images.previous
             data.images.previous = existing_image
             continue
+
+        if job_registry.pause_point(lambda: shared.state.interrupted):  # between keyframes, before any new work
+            break
 
         profiler = maybe_start_profiler()
         try:

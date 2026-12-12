@@ -154,6 +154,7 @@ RESULT_TOOL_ICONS = {
     "deforum_close_video_btn": "x",
     "deforum_copy_report_btn": "clipboard-copy",
     "deforum_open_folder": "folder-open",
+    "deforum_open_generation_folder": "folder-open",
     "save_deforum": "save",
     "save_zip_deforum": "archive",
     "deforum_send_to_img2img": "image",
