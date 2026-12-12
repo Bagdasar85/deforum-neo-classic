@@ -24,6 +24,7 @@ No Forge imports: pure Python so it can be unit-tested without a Forge installat
 
 import os
 import re
+import shutil
 import tempfile
 from dataclasses import dataclass
 
@@ -67,6 +68,49 @@ def find_frame_sequence(outdir, timestring):
         end += 1
     count = end - start + 1
     return FrameSequence(start=start, count=count, total=len(indices), contiguous=count == len(indices))
+
+
+def claim_dir(path):
+    """Create a folder owned by this attempt: ``path``, or ``path_1``, ``path_2``... when something already exists there."""
+    candidate, n = path, 0
+    while True:
+        try:
+            os.makedirs(candidate)
+            return candidate
+        except FileExistsError:
+            n += 1
+            candidate = f"{path}_{n}"
+
+
+def discard_cancelled_frames(folder, keep):
+    """Interpolated frames of a cancelled attempt (``folder`` must come from claim_dir): delete, or keep as ``*_cancelled``."""
+    if not folder or not os.path.isdir(folder):
+        return
+    if not keep:
+        shutil.rmtree(folder, ignore_errors=True)
+        return
+    target, n = f"{folder}_cancelled", 0
+    while os.path.exists(target):
+        n += 1
+        target = f"{folder}_cancelled_{n}"
+    try:
+        os.rename(folder, target)
+    except OSError:
+        pass  # the frames simply stay where they are
+
+
+def publish_video(stitch_fn, outmp4_path, **stitch_kwargs):
+    """``stitch_fn`` into a private folder next to the target, then move into place: a failed attempt never replaces
+    or leaves behind a half-written video."""
+    work = tempfile.mkdtemp(prefix=".deforum_video_", dir=os.path.dirname(os.path.abspath(outmp4_path)))
+    try:
+        tmp_path = os.path.join(work, os.path.basename(outmp4_path))
+        stitch_fn(outmp4_path=tmp_path, **stitch_kwargs)
+        if not os.path.isfile(tmp_path) or os.path.getsize(tmp_path) <= 0:
+            raise RuntimeError("FFmpeg reported success but produced no video file.")
+        os.replace(tmp_path, outmp4_path)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 @dataclass

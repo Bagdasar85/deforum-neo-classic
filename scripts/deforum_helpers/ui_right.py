@@ -46,9 +46,12 @@ def on_ui_tabs():
             with gr.Column(scale=1, variant='compact'):
                 id_part = 'deforum'
                 with gr.Row(elem_id=f"{id_part}_generate_box", variant='compact'):
-                    skip = gr.Button('Pause/Resume', elem_id=f"{id_part}_skip", visible=False)
+                    # Hidden at idle by style.css, not by visible=False: Forge's ".hidden" rule would keep it hidden forever.
+                    skip = gr.Button('Pause/Resume', elem_id=f"{id_part}_skip")
                     interrupt = gr.Button('Interrupt', elem_id=f"{id_part}_interrupt", visible=True)
-                    interrupting = gr.Button('Interrupting...', elem_id=f"{id_part}_interrupting", elem_classes="generate-box-interrupting", tooltip="Interrupting generation...")
+                    # Disabled placeholder for every intermediate phase; javascript/deforum.js sets its label.
+                    gr.Button('Interrupting...', elem_id=f"{id_part}_interrupting", elem_classes="generate-box-interrupting")
+                    cancel_interpolation = gr.Button('Cancel interpolation', elem_id=f"{id_part}_cancel_interpolation")
                     submit = gr.Button('Generate', elem_id=f"{id_part}_generate", variant='primary')
 
                     skip.click(
@@ -57,18 +60,13 @@ def on_ui_tabs():
                         outputs=[],
                     )
 
-                    interrupt.click(
-                        fn=lambda: state.interrupt(),
-                        inputs=[],
-                        outputs=[],
-                    )
+                    # Client-side only: the button changes at once and the request goes to the extension's own route
+                    # (job_lifecycle.py), so it never waits behind the running Generate callback.
+                    interrupt.click(fn=None, inputs=[], outputs=[], _js="() => { deforumAction.interrupt(); return []; }",
+                                    show_progress='hidden')
+                    cancel_interpolation.click(fn=None, inputs=[], outputs=[], _js="() => { deforumAction.cancelInterpolation(); return []; }",
+                                               show_progress='hidden')
 
-                    interrupting.click(
-                        fn=lambda: state.interrupt(),
-                        inputs=[],
-                        outputs=[],
-                    )
-                
                 res = create_output_panel("deforum", opts.outdir_img2img_samples)
                 
                 #deforum_gallery, generation_info, html_info, _ 

@@ -8,13 +8,13 @@ import numpy as np
 from tqdm import tqdm
 from torch.nn import functional as F
 import warnings
-import _thread
-from queue import Queue
 import time
 from .model.pytorch_msssim import ssim_matlab
 
 from deforum_helpers.video_audio_utilities import ffmpeg_stitch_video
 from deforum_helpers.general_utils import duplicate_pngs_from_folder
+from deforum_helpers.interpolation_io import FrameWorkers
+from deforum_helpers.partial_output import claim_dir, discard_cancelled_frames, publish_video
 
 warnings.filterwarnings("ignore")
 
@@ -37,7 +37,8 @@ def run_rife_new_video_infer(
         ffmpeg_preset='veryslow',
         keep_imgs=False,
         orig_vid_name = None,
-        srt_path = None):
+        srt_path = None,
+        cancel = None):
 
     args = SimpleNamespace()
     args.output = output
@@ -83,6 +84,9 @@ def run_rife_new_video_infer(
         print("Got a request to frame-interpolate but no valid frame interpolation engine value provided. Doing... nothing")
         return
    
+    if cancel is not None:
+        cancel.raise_if_cancelled()
+
     model = Model()
     if not hasattr(model, 'version'):
         model.version = 0
@@ -102,100 +106,111 @@ def run_rife_new_video_infer(
 
     # In this folder we temporarily keep the original frames (converted/ copy-pasted and img format depends on scenario)
     # the convertion case is done to avert a problem with 24 and 32 mixed outputs from the same animation run
-    temp_convert_raw_png_path = os.path.join(args.raw_output_imgs_path, "tmp_rife_folder")
-    
-    duplicate_pngs_from_folder(args.raw_output_imgs_path, temp_convert_raw_png_path, args.img_batch_id, args.orig_vid_name)
-    
-    videogen = []
-    for f in os.listdir(temp_convert_raw_png_path):
-        # double check for old _depth_ files, not really needed probably but keeping it for now
-        if '_depth_' not in f:
-            videogen.append(f)
-    tot_frame = len(videogen)
-    videogen.sort(key= lambda x:int(x.split('.')[0]))
-    img_path = os.path.join(temp_convert_raw_png_path, videogen[0])
-    lastframe = cv2.imdecode(np.fromfile(img_path, dtype=np.uint8), cv2.IMREAD_UNCHANGED)[:, :, ::-1].copy()
-    videogen = videogen[1:]    
-    h, w, _ = lastframe.shape
-    vid_out = None
+    # Both working folders are created new by this attempt, so everything in them is ours to delete.
+    temp_convert_raw_png_path = claim_dir(os.path.join(args.raw_output_imgs_path, "tmp_rife_folder"))
+    frames_folder = None
+    workers = None
+    try:
+        duplicate_pngs_from_folder(args.raw_output_imgs_path, os.path.basename(temp_convert_raw_png_path), args.img_batch_id, args.orig_vid_name, cancel=cancel)
 
-    if not os.path.exists(custom_interp_path):
-        os.mkdir(custom_interp_path)
+        videogen = []
+        for f in os.listdir(temp_convert_raw_png_path):
+            # double check for old _depth_ files, not really needed probably but keeping it for now
+            if '_depth_' not in f:
+                videogen.append(f)
+        tot_frame = len(videogen)
+        videogen.sort(key= lambda x:int(x.split('.')[0]))
+        img_path = os.path.join(temp_convert_raw_png_path, videogen[0])
+        lastframe = read_frame(img_path)
+        videogen = videogen[1:]
+        h, w, _ = lastframe.shape
 
-    tmp = max(128, int(128 / args.scale))
-    ph = ((h - 1) // tmp + 1) * tmp
-    pw = ((w - 1) // tmp + 1) * tmp
-    padding = (0, pw - w, 0, ph - h)
-    pbar = tqdm(total=tot_frame)
+        frames_folder = claim_dir(custom_interp_path)
 
-    write_buffer = Queue(maxsize=500)
-    read_buffer  = Queue(maxsize=500)
-    
-    _thread.start_new_thread(build_read_buffer, (args, read_buffer, videogen, temp_convert_raw_png_path))
-    _thread.start_new_thread(clear_write_buffer, (args, write_buffer, custom_interp_path))
+        tmp = max(128, int(128 / args.scale))
+        ph = ((h - 1) // tmp + 1) * tmp
+        pw = ((w - 1) // tmp + 1) * tmp
+        padding = (0, pw - w, 0, ph - h)
+        pbar = tqdm(total=tot_frame)
 
-    I1 = torch.from_numpy(np.transpose(lastframe, (2, 0, 1))).to(device, non_blocking=True).unsqueeze(0).float() / 255.
-    I1 = pad_image(I1, args.fp16, padding)
-    temp = None  # save lastframe when processing static frame
-    
-    while True:
-        if temp is not None:
-            frame = temp
-            temp = None
-        else:
-            frame = read_buffer.get()
-        if frame is None:
-            break
-        I0 = I1
-        I1 = torch.from_numpy(np.transpose(frame, (2, 0, 1))).to(device, non_blocking=True).unsqueeze(0).float() / 255.
+        workers = FrameWorkers(videogen,
+                               load=lambda name: read_frame(os.path.join(temp_convert_raw_png_path, name)),
+                               write=lambda index, item: write_frame(frames_folder, index, item),
+                               cancel=cancel, maxsize=500)
+
+        I1 = torch.from_numpy(np.transpose(lastframe, (2, 0, 1))).to(device, non_blocking=True).unsqueeze(0).float() / 255.
         I1 = pad_image(I1, args.fp16, padding)
-        I0_small = F.interpolate(I0, (32, 32), mode='bilinear', align_corners=False)
-        I1_small = F.interpolate(I1, (32, 32), mode='bilinear', align_corners=False)
-        ssim = ssim_matlab(I0_small[:, :3], I1_small[:, :3])
+        temp = None  # save lastframe when processing static frame
 
-        break_flag = False
-        if ssim > 0.996:
-            frame = read_buffer.get()  # read a new frame
-            if frame is None:
-                break_flag = True
-                frame = lastframe
+        while True:
+            if cancel is not None:
+                cancel.raise_if_cancelled()
+            if temp is not None:
+                frame = temp
+                temp = None
             else:
-                temp = frame
+                frame = workers.read()
+            if frame is None:
+                break
+            I0 = I1
             I1 = torch.from_numpy(np.transpose(frame, (2, 0, 1))).to(device, non_blocking=True).unsqueeze(0).float() / 255.
             I1 = pad_image(I1, args.fp16, padding)
-            I1 = model.inference(I0, I1, args.scale)
+            I0_small = F.interpolate(I0, (32, 32), mode='bilinear', align_corners=False)
             I1_small = F.interpolate(I1, (32, 32), mode='bilinear', align_corners=False)
             ssim = ssim_matlab(I0_small[:, :3], I1_small[:, :3])
-            frame = (I1[0] * 255).byte().cpu().numpy().transpose(1, 2, 0)[:h, :w]
 
-        if ssim < 0.2:
-            output = []
-            for i in range(args.interp_x_amount - 1):
-                output.append(I0)
-        else:
-            output = make_inference(model, I0, I1, args.interp_x_amount - 1, scale)
-        
-        write_buffer.put(lastframe)
-        for mid in output:
-            mid = (((mid[0] * 255.).byte().cpu().numpy().transpose(1, 2, 0)))
-            write_buffer.put(mid[:h, :w])
-        pbar.update(1)
-        lastframe = frame
-        if break_flag:
-            break
+            break_flag = False
+            if ssim > 0.996:
+                frame = workers.read()  # read a new frame
+                if frame is None:
+                    break_flag = True
+                    frame = lastframe
+                else:
+                    temp = frame
+                I1 = torch.from_numpy(np.transpose(frame, (2, 0, 1))).to(device, non_blocking=True).unsqueeze(0).float() / 255.
+                I1 = pad_image(I1, args.fp16, padding)
+                I1 = model.inference(I0, I1, args.scale)
+                I1_small = F.interpolate(I1, (32, 32), mode='bilinear', align_corners=False)
+                ssim = ssim_matlab(I0_small[:, :3], I1_small[:, :3])
+                frame = (I1[0] * 255).byte().cpu().numpy().transpose(1, 2, 0)[:h, :w]
 
-    write_buffer.put(lastframe)
+            if ssim < 0.2:
+                output = []
+                for i in range(args.interp_x_amount - 1):
+                    output.append(I0)
+            else:
+                output = make_inference(model, I0, I1, args.interp_x_amount - 1, scale)
 
-    while (not write_buffer.empty()):
-        time.sleep(0.1)
-    pbar.close()
-    shutil.rmtree(temp_convert_raw_png_path)
-    
+            workers.write(lastframe)
+            for mid in output:
+                mid = (((mid[0] * 255.).byte().cpu().numpy().transpose(1, 2, 0)))
+                workers.write(mid[:h, :w])
+            pbar.update(1)
+            lastframe = frame
+            if break_flag:
+                break
+
+        workers.write(lastframe)
+        workers.finish()  # every frame is on disk and the writer has stopped
+        pbar.close()
+        if cancel is not None:
+            cancel.commit()  # from here on the video is stitched; a later cancel request is rejected
+    except BaseException:
+        if workers is not None:
+            workers.close()  # no thread may still write while the frames are discarded
+        if cancel is not None and cancel.cancelled():
+            discard_cancelled_frames(frames_folder, args.keep_imgs)
+        raise
+    finally:
+        if workers is not None:
+            workers.close()  # returns only after both threads have terminated
+        shutil.rmtree(temp_convert_raw_png_path, ignore_errors=True)
+
     print(f"Interpolation \033[0;32mdone\033[0m in {time.time()-start_time:.2f} seconds!")
     # stitch video from interpolated frames, and add audio if needed
     try:
         print (f"*Passing interpolated frames to ffmpeg...*")
-        vid_out_path = stitch_video(args.img_batch_id, args.fps, custom_interp_path, args.audio_track, args.ffmpeg_location, args.interp_x_amount, args.slow_mo_enabled, args.slow_mo_x_amount, args.ffmpeg_crf, args.ffmpeg_preset, args.keep_imgs, args.orig_vid_name, srt_path=srt_path)
+        vid_out_path = stitch_video(args.img_batch_id, args.fps, frames_folder, args.audio_track, args.ffmpeg_location, args.interp_x_amount, args.slow_mo_enabled, args.slow_mo_x_amount, args.ffmpeg_crf, args.ffmpeg_preset, args.keep_imgs, args.orig_vid_name, srt_path=srt_path)
         # remove folder with raw (non-interpolated) vid input frames in case of input VID and not PNGs
         if orig_vid_name is not None:
             shutil.rmtree(raw_output_imgs_path)
@@ -203,26 +218,13 @@ def run_rife_new_video_infer(
     except Exception as e:
         print(f'Video stitching gone wrong. *Interpolated frames were saved to HD as backup!*. Actual error: {e}')
     
-def clear_write_buffer(user_args, write_buffer, custom_interp_path):
-    cnt = 0
+def read_frame(img_path):
+    return cv2.imdecode(np.fromfile(img_path, dtype=np.uint8), cv2.IMREAD_UNCHANGED)[:, :, ::-1].copy()
 
-    while True:
-        item = write_buffer.get()
-        if item is None:
-            break
-        filename = '{}/{:0>9d}.png'.format(custom_interp_path, cnt)
-
-        cv2.imwrite(filename, item[:, :, ::-1])
-
-        cnt += 1
-
-def build_read_buffer(user_args, read_buffer, videogen, temp_convert_raw_png_path):
-    for frame in videogen:
-        if not temp_convert_raw_png_path is None:
-            img_path = os.path.join(temp_convert_raw_png_path, frame)
-            frame = cv2.imdecode(np.fromfile(img_path, dtype=np.uint8), cv2.IMREAD_UNCHANGED)[:, :, ::-1].copy()
-        read_buffer.put(frame)
-    read_buffer.put(None)
+def write_frame(folder, index, item):
+    filename = '{}/{:0>9d}.png'.format(folder, index)
+    if not cv2.imwrite(filename, item[:, :, ::-1]):
+        raise OSError(f"Could not write interpolated frame {filename}")
 
 def make_inference(model, I0, I1, n, scale):
     if model.version >= 3.9:
@@ -267,7 +269,7 @@ def stitch_video(img_batch_id, fps, img_folder_path, audio_path, ffmpeg_location
         
     exception_raised = False
     try:
-        ffmpeg_stitch_video(ffmpeg_location=ffmpeg_location, fps=fps, outmp4_path=mp4_path, stitch_from_frame=0, stitch_to_frame=1000000, imgs_path=t, add_soundtrack=add_soundtrack, audio_path=audio_path, crf=f_crf, preset=f_preset, srt_path=srt_path)
+        publish_video(ffmpeg_stitch_video, mp4_path, ffmpeg_location=ffmpeg_location, fps=fps, stitch_from_frame=0, stitch_to_frame=1000000, imgs_path=t, add_soundtrack=add_soundtrack, audio_path=audio_path, crf=f_crf, preset=f_preset, srt_path=srt_path)
     except Exception as e:
         exception_raised = True
         print(f"An error occurred while stitching the video: {e}")
@@ -278,4 +280,4 @@ def stitch_video(img_batch_id, fps, img_folder_path, audio_path, ffmpeg_location
     if (keep_imgs and orig_vid_name is not None) or (orig_vid_name is not None and exception_raised is True):
         shutil.move(img_folder_path, grandparent_folder)
 
-    return mp4_path
+    return None if exception_raised else mp4_path

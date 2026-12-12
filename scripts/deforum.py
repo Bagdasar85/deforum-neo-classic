@@ -49,5 +49,10 @@ def init_deforum():
     script_callbacks.on_ui_tabs(on_ui_tabs)
     script_callbacks.on_ui_settings(on_ui_settings)
 
+    # status / stop endpoints of the contextual Generate button (javascript/deforum.js)
+    from deforum_helpers.job_lifecycle import register_routes
+    from modules.shared import state
+    script_callbacks.on_app_started(lambda demo, app: register_routes(app, state))
+
 init_deforum()
 

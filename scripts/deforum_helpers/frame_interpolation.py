@@ -20,6 +20,7 @@ from rife.inference_video import run_rife_new_video_infer
 from .video_audio_utilities import get_quick_vid_info, vid2frames, media_file_has_audio, extract_number, ffmpeg_stitch_video
 from film_interpolation.film_inference import run_film_interp_infer
 from .general_utils import duplicate_pngs_from_folder, checksum, convert_images_from_list
+from .partial_output import claim_dir, discard_cancelled_frames, publish_video
 from modules.shared import opts
 
 DEBUG_MODE = opts.data.get("deforum_debug_mode_enabled", False)
@@ -82,7 +83,7 @@ def process_interp_vid_upload_logic(file, engine, x_am, sl_enabled, sl_am, keep_
     process_video_interpolation(frame_interpolation_engine=engine, frame_interpolation_x_amount=x_am, frame_interpolation_slow_mo_enabled = sl_enabled,frame_interpolation_slow_mo_amount=sl_am, orig_vid_fps=in_vid_fps, deforum_models_path=f_models_path, real_audio_track=audio_file_to_pass, raw_output_imgs_path=outdir, img_batch_id=None, ffmpeg_location=f_location, ffmpeg_crf=f_crf, ffmpeg_preset=f_preset, keep_interp_imgs=keep_imgs, orig_vid_name=folder_name, resolution=resolution)
 
 # handle params before talking with the actual interpolation module (rifee/film, more to be added)
-def process_video_interpolation(frame_interpolation_engine, frame_interpolation_x_amount, frame_interpolation_slow_mo_enabled, frame_interpolation_slow_mo_amount, orig_vid_fps, deforum_models_path, real_audio_track, raw_output_imgs_path, img_batch_id, ffmpeg_location, ffmpeg_crf, ffmpeg_preset, keep_interp_imgs, orig_vid_name, resolution, dont_change_fps=False, srt_path=None):
+def process_video_interpolation(frame_interpolation_engine, frame_interpolation_x_amount, frame_interpolation_slow_mo_enabled, frame_interpolation_slow_mo_amount, orig_vid_fps, deforum_models_path, real_audio_track, raw_output_imgs_path, img_batch_id, ffmpeg_location, ffmpeg_crf, ffmpeg_preset, keep_interp_imgs, orig_vid_name, resolution, dont_change_fps=False, srt_path=None, cancel=None):
         
     is_random_pics_run = dont_change_fps
     fps = float(orig_vid_fps) * (1 if is_random_pics_run else frame_interpolation_x_amount)
@@ -112,23 +113,25 @@ def process_video_interpolation(frame_interpolation_engine, frame_interpolation_
         actual_model_folder_name = extract_rife_name(frame_interpolation_engine)
         
         # run actual rife interpolation and video stitching etc - the whole suite
-        return run_rife_new_video_infer(interp_x_amount=frame_interpolation_x_amount, slow_mo_enabled = frame_interpolation_slow_mo_enabled, slow_mo_x_amount=frame_interpolation_slow_mo_amount, model=actual_model_folder_name, fps=fps, deforum_models_path=deforum_models_path, audio_track=real_audio_track, raw_output_imgs_path=raw_output_imgs_path, img_batch_id=img_batch_id, ffmpeg_location=ffmpeg_location, ffmpeg_crf=ffmpeg_crf, ffmpeg_preset=ffmpeg_preset, keep_imgs=keep_interp_imgs, orig_vid_name=orig_vid_name, UHD=UHD, srt_path=srt_path)
+        return run_rife_new_video_infer(interp_x_amount=frame_interpolation_x_amount, slow_mo_enabled = frame_interpolation_slow_mo_enabled, slow_mo_x_amount=frame_interpolation_slow_mo_amount, model=actual_model_folder_name, fps=fps, deforum_models_path=deforum_models_path, audio_track=real_audio_track, raw_output_imgs_path=raw_output_imgs_path, img_batch_id=img_batch_id, ffmpeg_location=ffmpeg_location, ffmpeg_crf=ffmpeg_crf, ffmpeg_preset=ffmpeg_preset, keep_imgs=keep_interp_imgs, orig_vid_name=orig_vid_name, UHD=UHD, srt_path=srt_path, cancel=cancel)
     elif frame_interpolation_engine == 'FILM':
-        return prepare_film_inference(deforum_models_path=deforum_models_path, x_am=frame_interpolation_x_amount, sl_enabled=frame_interpolation_slow_mo_enabled, sl_am=frame_interpolation_slow_mo_amount, keep_imgs=keep_interp_imgs, raw_output_imgs_path=raw_output_imgs_path, img_batch_id=img_batch_id, f_location=ffmpeg_location, f_crf=ffmpeg_crf, f_preset=ffmpeg_preset, fps=fps, audio_track=real_audio_track, orig_vid_name=orig_vid_name, is_random_pics_run=is_random_pics_run, srt_path=srt_path)
+        return prepare_film_inference(deforum_models_path=deforum_models_path, x_am=frame_interpolation_x_amount, sl_enabled=frame_interpolation_slow_mo_enabled, sl_am=frame_interpolation_slow_mo_amount, keep_imgs=keep_interp_imgs, raw_output_imgs_path=raw_output_imgs_path, img_batch_id=img_batch_id, f_location=ffmpeg_location, f_crf=ffmpeg_crf, f_preset=ffmpeg_preset, fps=fps, audio_track=real_audio_track, orig_vid_name=orig_vid_name, is_random_pics_run=is_random_pics_run, srt_path=srt_path, cancel=cancel)
     else:
         print("Unknown Frame Interpolation engine chosen. Doing nothing.")
         return None
         
-def prepare_film_inference(deforum_models_path, x_am, sl_enabled, sl_am, keep_imgs, raw_output_imgs_path, img_batch_id, f_location, f_crf, f_preset, fps, audio_track, orig_vid_name, is_random_pics_run, srt_path=None):
-    import shutil 
-    
+def prepare_film_inference(deforum_models_path, x_am, sl_enabled, sl_am, keep_imgs, raw_output_imgs_path, img_batch_id, f_location, f_crf, f_preset, fps, audio_track, orig_vid_name, is_random_pics_run, srt_path=None, cancel=None):
+    import shutil
+
+    if cancel is not None:
+        cancel.raise_if_cancelled()
     parent_folder = os.path.dirname(raw_output_imgs_path)
     grandparent_folder = os.path.dirname(parent_folder)
     if orig_vid_name is not None:
         interp_vid_path = os.path.join(parent_folder, str(orig_vid_name) +'_FILM_x' + str(x_am))
     else:
         interp_vid_path = os.path.join(raw_output_imgs_path, str(img_batch_id) +'_FILM_x' + str(x_am))
-    
+
     film_model_name = 'film_net_fp16.pt'
     film_model_folder = os.path.join(deforum_models_path,'film_interpolation')
     film_model_path = os.path.join(film_model_folder, film_model_name) # actual full path to the film .pt model file
@@ -140,29 +143,41 @@ def prepare_film_inference(deforum_models_path, x_am, sl_enabled, sl_am, keep_im
     else: # interpolating after a deforum run:
         custom_interp_path = "{}_{}".format(output_interp_imgs_folder, img_batch_id)
 
-    # interp_vid_path = os.path.join(raw_output_imgs_path, str(img_batch_id) + '_FILM_x' + str(x_am))
-    img_path_for_ffmpeg = os.path.join(custom_interp_path, "frame_%09d.png")
-
     if sl_enabled:
         interp_vid_path = interp_vid_path + '_slomo_x' + str(sl_am)
     interp_vid_path = interp_vid_path + '.mp4'
 
     # In this folder we temporarily keep the original frames (converted/ copy-pasted and img format depends on scenario)
-    temp_convert_raw_png_path = os.path.join(raw_output_imgs_path, "tmp_film_folder")
-    if is_random_pics_run: # pass dummy so it just copy-paste the imgs instead of re-writing them
-        total_frames = duplicate_pngs_from_folder(raw_output_imgs_path, temp_convert_raw_png_path, img_batch_id, 'DUMMY')
-    else: #re-write pics as png to avert a problem with 24 and 32 mixed outputs from the same animation run
-        total_frames = duplicate_pngs_from_folder(raw_output_imgs_path, temp_convert_raw_png_path, img_batch_id, None)
-    check_and_download_film_model('film_net_fp16.pt', film_model_folder) # TODO: split this part
-    
-    # get number of in-between-frames to provide to FILM - mimics how RIFE works, we should get the same amount of total frames in the end
-    film_in_between_frames_count = calculate_frames_to_add(total_frames, x_am)
-    # Run actual FILM inference
-    run_film_interp_infer(
-    model_path = film_model_path,
-    input_folder = temp_convert_raw_png_path,
-    save_folder = custom_interp_path, # output folder is created in the infer part
-    inter_frames = film_in_between_frames_count)
+    # Both working folders are created new by this attempt, so everything in them is ours to delete.
+    temp_convert_raw_png_path = claim_dir(os.path.join(raw_output_imgs_path, "tmp_film_folder"))
+    frames_folder = None
+    try:
+        # random pics: 'DUMMY' just copy-pastes them; else re-write as png to avert a problem with 24 and 32 bit
+        # mixed outputs from the same animation run
+        total_frames = duplicate_pngs_from_folder(raw_output_imgs_path, os.path.basename(temp_convert_raw_png_path), img_batch_id,
+                                                  'DUMMY' if is_random_pics_run else None, cancel=cancel)
+        check_and_download_film_model('film_net_fp16.pt', film_model_folder) # TODO: split this part
+
+        # get number of in-between-frames to provide to FILM - mimics how RIFE works, we should get the same amount of total frames in the end
+        film_in_between_frames_count = calculate_frames_to_add(total_frames, x_am)
+        frames_folder = claim_dir(custom_interp_path) # output folder of this attempt
+        img_path_for_ffmpeg = os.path.join(frames_folder, "frame_%09d.png")
+        # Run actual FILM inference
+        run_film_interp_infer(
+        model_path = film_model_path,
+        input_folder = temp_convert_raw_png_path,
+        save_folder = frames_folder,
+        inter_frames = film_in_between_frames_count,
+        cancel = cancel)
+        if cancel is not None:
+            cancel.commit() # from here on the video is stitched; a later cancel request is rejected
+    except BaseException:
+        if cancel is not None and cancel.cancelled():
+            discard_cancelled_frames(frames_folder, keep_imgs)
+        raise
+    finally:
+        # delete duplicated raw non-interpolated frames
+        shutil.rmtree(temp_convert_raw_png_path, ignore_errors=True)
 
     add_soundtrack = 'None'
     if not audio_track is None:
@@ -171,23 +186,21 @@ def prepare_film_inference(deforum_models_path, x_am, sl_enabled, sl_am, keep_im
     print (f"*Passing interpolated frames to ffmpeg...*")
     exception_raised = False
     try:
-        ffmpeg_stitch_video(ffmpeg_location=f_location, fps=fps, outmp4_path=interp_vid_path, stitch_from_frame=0, stitch_to_frame=999999999, imgs_path=img_path_for_ffmpeg, add_soundtrack=add_soundtrack, audio_path=audio_track, crf=f_crf, preset=f_preset, srt_path=srt_path)
+        publish_video(ffmpeg_stitch_video, interp_vid_path, ffmpeg_location=f_location, fps=fps, stitch_from_frame=0, stitch_to_frame=999999999, imgs_path=img_path_for_ffmpeg, add_soundtrack=add_soundtrack, audio_path=audio_track, crf=f_crf, preset=f_preset, srt_path=srt_path)
     except Exception as e:
         exception_raised = True
         print(f"An error occurred while stitching the video: {e}")
 
     if orig_vid_name and (keep_imgs or exception_raised):
-        shutil.move(custom_interp_path, parent_folder) 
+        shutil.move(frames_folder, parent_folder)
     if not keep_imgs and not exception_raised:
         if fps <= 450: # keep interp frames automatically if out_vid fps is above 450
-            shutil.rmtree(custom_interp_path, ignore_errors=True)
-    # delete duplicated raw non-interpolated frames
-    shutil.rmtree(temp_convert_raw_png_path, ignore_errors=True)
+            shutil.rmtree(frames_folder, ignore_errors=True)
     # remove folder with raw (non-interpolated) vid input frames in case of input VID and not PNGs
     if orig_vid_name:
         shutil.rmtree(raw_output_imgs_path, ignore_errors=True)
-    
-    return interp_vid_path
+
+    return None if exception_raised else interp_vid_path
 
 def check_and_download_film_model(model_name, model_dest_folder):
     from torch.hub import download_url_to_file

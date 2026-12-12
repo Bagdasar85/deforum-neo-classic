@@ -226,6 +226,35 @@ Contact the authors: https://deforum.github.io/
 	min-height: var(--neo-control-h);
 	border-radius: var(--neo-radius-control);
 }
+/* Contextual action (javascript/deforum.js): at idle only Generate shows; the job-phase buttons overlay it. */
+#tab_deforum_interface #deforum_generate_box > button:not(#deforum_generate) {
+	display: none;
+	position: absolute;
+	top: 0;
+	left: 0;
+	width: 50%;
+	height: 100%;
+	z-index: 1;
+}
+#tab_deforum_interface #deforum_generate_box > button#deforum_skip {
+	left: auto;
+	right: 0;
+}
+#tab_deforum_interface #deforum_generate_box > button.neo-action-full:not(#deforum_generate) {
+	width: 100%;
+}
+/* Readable in both themes, hovered or not. */
+#tab_deforum_interface #deforum_generate_box > button:not(#deforum_generate),
+#tab_deforum_interface #deforum_generate_box > button:not(#deforum_generate):hover {
+	color: var(--button-secondary-text-color);
+}
+/* Disabled intermediate states stay opaque so the covered Generate button does not show through. */
+#tab_deforum_interface #deforum_generate_box > button#deforum_interrupting:disabled {
+	opacity: 1;
+	cursor: default;
+	background: var(--button-secondary-background-fill);
+	color: var(--body-text-color-subdued);
+}
 #tab_deforum_interface #deforum_results {
 	position: relative;
 	z-index: 0;

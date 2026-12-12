@@ -30,6 +30,7 @@ from .conditioning_cache import JobConditioningCache, get_conditioning_cache_opt
 from .generation_report import conditioning_cache_snapshot, JobTiming, build_report, failure_report, count_produced_frames, save_report_json, api_failure_message, STATUS_COMPLETED, STATUS_INTERRUPTED
 from .output_lifecycle import discard_failed_output
 from .partial_output import stitch_base_video
+from .job_lifecycle import jobs as job_registry, InterpolationCancelled, GENERATING, SAVING, FINALIZING
 from .wan_options import WAN_MODE, WanDisabledError
 from .save_images import dump_frames_cache, reset_frames_cache
 from .frame_interpolation import process_video_interpolation
@@ -152,6 +153,17 @@ def _salvage_failed_video(args, root, anim_args, video_args, writer_safe, timing
 
 
 def run_deforum(*args):
+    # args[0] is the task id of the submitting browser (or the API batch id); the action button is bound to it.
+    job = job_registry.start(f"{args[0]}")  # waits while another Deforum job is still running
+    try:
+        if job.stop_requested:  # Interrupt clicked while this job was still queued
+            shared.state.interrupt()
+        return _run_deforum(job, *args)
+    finally:
+        job_registry.finish(job)  # reached only after every owned step and worker has finished
+
+
+def _run_deforum(job, *args):
     print("Starting Deforum...")
 
     component_names = get_component_names()
@@ -177,6 +189,7 @@ def run_deforum(*args):
         # Total Job Time starts here (job enters PREPARING, before argument processing); see generation_report.py.
         timing = JobTiming()
         timing.start('total')
+        job_registry.set_phase(job, GENERATING)
         JobStatusTracker().update_phase(job_id, DeforumJobPhase.PREPARING)
 
         print(f"{UNDERLINE}{YELLOW}Zirteqs Fluxabled Fork of the Deforum Extension for WebUI Forge{RESET_COLOR}")
@@ -312,6 +325,7 @@ def run_deforum(*args):
             else:
                 print('Other modes are not available yet!')
             timing.stop('render_loop')
+            job_registry.set_phase(job, SAVING)
             if png_writer is not None:
                 # All accepted PNG writes must be published (and error free) before FFmpeg / POST_PROCESSING.
                 with timing.measure('final_drain'):  # Final PNG Drain: the explicit drain() only
@@ -332,6 +346,7 @@ def run_deforum(*args):
             print("User friendly error message:")
             print(f"Error: {e}. Please, check your schedules/ init values.")
         finally:
+            job_registry.set_phase(job, SAVING)  # also on a render failure; interrupt is closed from here
             if cond_cache is not None:
                 root.conditioning_cache = None
                 cond_cache.close()
@@ -371,6 +386,7 @@ def run_deforum(*args):
             # Returned after the finally block so the PNG writer has been drained/shut down and its stats are complete.
             # A usable partial result is preserved first: only when the writer is provably down and error free.
             timing.stop('render_loop')
+            job_registry.set_phase(job, FINALIZING)
             salvage = _salvage_failed_video(args, root, anim_args, video_args, writer_safe, timing)
             _close_pipeline(p)  # attempted on failure too; never masks job_failure
             salvaged = salvage is not None and salvage.created
@@ -397,6 +413,7 @@ def run_deforum(*args):
             video_frames = None  # length of the stitched sequence (partial result); None = the whole run
             partial_sequence = None
             report_note = None
+            interpolation_cancelled = False
         
             from base64 import b64encode
         
@@ -411,6 +428,7 @@ def run_deforum(*args):
             if video_args.skip_video_creation:
                 print("\nSkipping video creation, uncheck 'Skip video creation' in 'Output' tab if you want to get a video too :)")
             else:
+                job_registry.set_phase(job, FINALIZING)
                 # Stitch video using ffmpeg!
                 try:
                     f_location, f_crf, f_preset = get_ffmpeg_params() # get params for ffmpeg exec
@@ -471,8 +489,11 @@ def run_deforum(*args):
                     print(f"Using upscaled images for frame interpolation.")
                     path_to_interpolate = upscaled_folder_path
             
+                cancel = job_registry.begin_interpolation(job)  # separate from state.interrupted
                 try:
-                    ouput_vid_path = process_video_interpolation(frame_interpolation_engine=video_args.frame_interpolation_engine, frame_interpolation_x_amount=video_args.frame_interpolation_x_amount,frame_interpolation_slow_mo_enabled=video_args.frame_interpolation_slow_mo_enabled, frame_interpolation_slow_mo_amount=video_args.frame_interpolation_slow_mo_amount, orig_vid_fps=video_args.fps, deforum_models_path=root.models_path, real_audio_track=real_audio_track, raw_output_imgs_path=path_to_interpolate, img_batch_id=root.timestring, ffmpeg_location=f_location, ffmpeg_crf=f_crf, ffmpeg_preset=f_preset, keep_interp_imgs=video_args.frame_interpolation_keep_imgs, orig_vid_name=None, resolution=None, srt_path=srt_path)
+                    ouput_vid_path = process_video_interpolation(frame_interpolation_engine=video_args.frame_interpolation_engine, frame_interpolation_x_amount=video_args.frame_interpolation_x_amount,frame_interpolation_slow_mo_enabled=video_args.frame_interpolation_slow_mo_enabled, frame_interpolation_slow_mo_amount=video_args.frame_interpolation_slow_mo_amount, orig_vid_fps=video_args.fps, deforum_models_path=root.models_path, real_audio_track=real_audio_track, raw_output_imgs_path=path_to_interpolate, img_batch_id=root.timestring, ffmpeg_location=f_location, ffmpeg_crf=f_crf, ffmpeg_preset=f_preset, keep_interp_imgs=video_args.frame_interpolation_keep_imgs, orig_vid_name=None, resolution=None, srt_path=srt_path, cancel=cancel)
+                except InterpolationCancelled:
+                    ouput_vid_path = None
                 except Exception as interp_error:
                     if not interrupted:
                         raise  # unchanged behaviour for a normal run
@@ -482,6 +503,14 @@ def run_deforum(*args):
                     ouput_vid_path = None
                     report_note = "Interpolation after the interrupt failed (see console); PNG frames and the base video are preserved."
 
+                interpolation_cancelled = cancel.cancelled()
+                job_registry.set_phase(job, FINALIZING)
+                if interpolation_cancelled:  # intentional: the generation result stays Completed / Interrupted
+                    ouput_vid_path = None
+                    kept = "PNG frames and the base video are preserved." if video_created else "PNG frames are preserved."
+                    report_note = f"Interpolation cancelled; {kept}"
+                    print(f"Deforum: {report_note}")
+
                 # If the interpolated video was stitched from the upscaled frames, the video needs to be moved
                 # out of the upscale directory.
                 if use_upscaled_images and ouput_vid_path and os.path.exists(ouput_vid_path):
@@ -489,7 +518,7 @@ def run_deforum(*args):
                     print(f"Moving upscaled, interpolated vid from {ouput_vid_path} to {ouput_vid_path_final}")
                     shutil.move(ouput_vid_path, ouput_vid_path_final)
 
-            if video_args.delete_imgs and not video_args.skip_video_creation and not interrupted:  # never delete the source frames of a partial result
+            if video_args.delete_imgs and not video_args.skip_video_creation and not interrupted and not interpolation_cancelled:  # never delete the source frames of a partial or cancelled result
                 handle_imgs_deletion(vid_path=mp4_path, imgs_folder_path=args.outdir, batch_id=root.timestring)
 
             if video_args.delete_input_frames and not interrupted:

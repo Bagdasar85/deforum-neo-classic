@@ -46,7 +46,7 @@ def get_os():
 
 
 # used in src/rife/inference_video.py and more, soon
-def duplicate_pngs_from_folder(from_folder, to_folder, img_batch_id, orig_vid_name):
+def duplicate_pngs_from_folder(from_folder, to_folder, img_batch_id, orig_vid_name, cancel=None):
     import cv2
     # TODO: don't copy-paste at all if the input is a video (now it copy-pastes, and if input is deforum run is also converts to make sure no errors rise cuz of 24-32 bit depth differences)
     temp_convert_raw_png_path = os.path.join(from_folder, to_folder)
@@ -56,6 +56,8 @@ def duplicate_pngs_from_folder(from_folder, to_folder, img_batch_id, orig_vid_na
     for f in os.listdir(from_folder):
         if ('png' in f or 'jpg' in f) and '-' not in f and '_depth_' not in f and (
                 (img_batch_id is not None and f.startswith(img_batch_id) or img_batch_id is None)):
+            if cancel is not None:
+                cancel.raise_if_cancelled()
             frames_handled += 1
             original_img_path = os.path.join(from_folder, f)
             if orig_vid_name is not None:
