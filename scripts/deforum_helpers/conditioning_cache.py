@@ -27,6 +27,35 @@ def get_conditioning_cache_option(opts):
     return bool(opts.data.get(OPTION_KEY, OPTION_DEFAULT))
 
 
+def job_precondition(enabled, animation_mode, experimental_core, mask_video, looper, controlnet):
+    """Job eligibility: None when a cache may be created, else (report status, reason)."""
+    if not enabled:
+        return "OFF", None
+    if animation_mode not in ("2D", "3D"):
+        return "Unsupported", "animation mode"
+    if experimental_core:
+        return "Unsupported", "render core"
+    for blocked, reason in ((mask_video, "Mask Video"), (looper, "Looper"), (controlnet, "ControlNet")):
+        if blocked:
+            return "Bypassed", reason
+    return None
+
+
+def cache_state(precondition, cache):
+    """Outcome of one job. Actual participation (a hit or a miss) wins over anything seen for another model."""
+    if precondition is not None:
+        status, reason = precondition
+    elif cache is not None and (cache.hits or cache.misses):
+        status, reason = "ON", None
+    elif cache is not None and cache.bypassed:
+        status, reason = "Bypassed", ", ".join(sorted(cache.bypass_reasons)) or None
+    elif cache is not None and cache.unsupported_model:
+        status, reason = "Unsupported", "model family"
+    else:
+        status, reason = "Not used", "no conditioning requests"
+    return {"status": status, "reason": reason} if reason else {"status": status}
+
+
 def _engine_kind(model):
     """Positive allow-list by exact runtime class (no filename heuristics, no subclasses)."""
     try:
@@ -75,6 +104,8 @@ class JobConditioningCache:
         self.hits = 0
         self.misses = 0
         self.bypassed = 0
+        self.bypass_reasons = set()     # why requests took the original path (diagnostics only)
+        self.unsupported_model = False  # a diffusion call was reached with an engine outside the allow-list
         self.closed = False
 
     # ------------------------------------------------------------------ attach / detach
@@ -89,7 +120,10 @@ class JobConditioningCache:
         self._detach()
         self._entries.clear()
         self._bytes = 0
-        if model is None or _engine_kind(model) is None:
+        if model is None:
+            return
+        if _engine_kind(model) is None:
+            self.unsupported_model = True
             return
         kind = _engine_kind(model)
         original = model.get_learned_conditioning  # bound method of the class
@@ -125,9 +159,8 @@ class JobConditioningCache:
             return None
         clip = model.forge_objects.clip
         patcher = clip.patcher
-        if patcher.patches or getattr(patcher, "object_patches", None):
-            return None                                   # LoRA / patched text encoder
-        if model.current_lora_hash != str([]):
+        if patcher.patches or getattr(patcher, "object_patches", None) or model.current_lora_hash != str([]):
+            self.bypass_reasons.add("LoRA / patched text encoder")
             return None
         texts = tuple(str(t) for t in prompt)
         base = (kind, id(model), str(sd_models.model_data.forge_loading_parameters), texts)
@@ -142,6 +175,7 @@ class JobConditioningCache:
             if emb is None:
                 return None
             if any(name.lower() in t for name in emb.word_embeddings for t in lowered):
+                self.bypass_reasons.add("textual inversion")
                 return None
         return base + (
             getattr(prompt, "width", None), getattr(prompt, "height", None),
@@ -160,6 +194,8 @@ class JobConditioningCache:
             key = None
         if key is None:
             self.bypassed += 1
+            if not self.bypass_reasons:
+                self.bypass_reasons.add("request safety check")
             return original(prompt)
 
         entry = self._entries.get(key)

@@ -95,6 +95,7 @@ def test_success_is_clean_and_reports_base_video(tmp_path, monkeypatch):
     assert "Warning" not in text and "Output Duration: 0.30 s" in text and frames(h) == 3
     assert data(h) | {"timings": 0} == {"schema_version": 1, "status": "Completed", "frames": 3, "output_duration_seconds": 0.3,
                                         "async_png_writer": False, "conditioning_cache": {"status": "OFF", "hits": 0, "misses": 0, "bypasses": 0},
+                                        "async_png_writer_state": {"status": "OFF"}, "conditioning_cache_state": {"status": "OFF"},
                                         "outputs": [{"id": "base_video", "label": "Base video", "result": "created"}],
                                         "source_frames": "preserved", "timings": 0}
 

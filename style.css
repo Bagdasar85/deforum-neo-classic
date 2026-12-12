@@ -243,6 +243,14 @@ Contact the authors: https://deforum.github.io/
 #tab_deforum_interface #deforum_generate_box > button.neo-action-full:not(#deforum_generate) {
 	width: 100%;
 }
+/* Paused time is not counted by the live timers (javascript/deforum.js): Gradio's elapsed text of the running job is
+   shown by a stand-in with the same classes, and its ETA sweep is positioned from the same corrected clock. */
+#tab_deforum_interface .neo-native-time {
+	visibility: hidden;
+}
+#tab_deforum_interface .neo-eta-held > .eta-bar {
+	transform: var(--neo-eta) !important;
+}
 /* Readable in both themes, hovered or not. */
 #tab_deforum_interface #deforum_generate_box > button:not(#deforum_generate),
 #tab_deforum_interface #deforum_generate_box > button:not(#deforum_generate):hover {

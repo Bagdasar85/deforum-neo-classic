@@ -471,3 +471,21 @@ def test_pause_and_folder_frontend():
     assert f["folder_request"] == {"id": f["ids"]["a"]}
     assert f["folder_previous"] == [True, True] and f["folder_alerts"] == ["gone"]
     assert f["folder_after_empty_job"] == [False, True]
+
+    # live timers: [Gradio elapsed text, Forge bar text, ...]; marks = [native hidden, ETA sweep held, stand-in present]
+    live, plain = f["live"], [False, False, False]
+
+    def shows(entry, elapsed, eta):
+        return entry[0] == f"processing | {elapsed}.0/100.0s" and entry[1] == eta
+
+    assert shows(live["running"], 38, "25% ETA: 114s") and live["running"][2] == plain      # native until really paused
+    assert shows(live["pausing"], 40, "25% ETA: 120s")                                      # Pause click changes nothing
+    assert shows(live["paused"], 40, "25% ETA: 120s") and live["paused"][2] == [True, True, True]
+    assert shows(live["paused_later"], 40, "25% ETA: 120s")                                 # frozen 120 s later
+    assert live["paused_later"][2:] == ["25% ETA: 120s", "translateX(-60%)", plain]         # title, sweep, other event
+    assert shows(live["resumed"], 50, "50% ETA: 50s")                                       # 170 s wall, 120 s paused
+    assert shows(live["second_pause"], 50, "50% ETA: 50s")
+    assert shows(live["interrupted"], 54, "50% ETA: 54s")                                   # running again, no jump
+    assert live["done_unsettled"] == "processing | 56.0/100.0s" and live["released"] == plain
+    assert shows(live["next_job"], 10, "50% ETA: 10s") and live["next_job"][2] == plain     # late reply of the old job
+    assert live["ended_while_paused"] == "processing | 30.0/100.0s" and live["removed_by_gradio"] == plain

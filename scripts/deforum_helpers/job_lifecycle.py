@@ -21,10 +21,15 @@ execution boundaries, the Deforum frontend reads it (javascript/deforum.js) and 
 * open folder          -> opens the output folder the job established (the browser never sends or receives a path).
 
 All are bound to the job id the browser created for its own submit, so a late or repeated request cannot affect another job.
+
+Paused time is measured here and only here: from the moment a renderer is actually waiting in ``pause_point`` until it
+stops waiting (monotonic clock, accumulated per job). Clicking Pause starts nothing. The same value feeds the Generation
+Report (``paused_seconds``) and the live progress timer (``status()["paused_seconds"]``).
 """
 
 import os
 import threading
+import time
 from collections import OrderedDict, deque
 
 UNKNOWN = "unknown"          # not started (queued behind another job) or never seen
@@ -55,6 +60,8 @@ class Job:
         self.pause_requested = False
         self.pausable = None            # None: renderer not started yet, True / False: what it declared
         self.wake = threading.Event()   # ends the pause wait on resume / interrupt
+        self.paused_total = 0.0         # closed waits in pause_point
+        self.paused_since = None        # clock value while the renderer is waiting, else None
 
 
 class CancelToken:
@@ -80,7 +87,8 @@ class CancelToken:
 
 
 class JobRegistry:
-    def __init__(self):
+    def __init__(self, clock=time.perf_counter):
+        self._clock = clock
         self._lock = threading.Lock()   # guards the fields below; only ever held for a few assignments
         self._run = threading.Lock()    # held while a job runs: two Deforum jobs never overlap (UI or API)
         self._current = None
@@ -108,8 +116,21 @@ class JobRegistry:
             self._set(job, STOPPING if job.stop_requested else GENERATING)
         return job
 
+    def _paused(self, job):
+        running = 0.0 if job.paused_since is None else self._clock() - job.paused_since
+        return job.paused_total + max(0.0, running)
+
+    def _close_pause(self, job):
+        job.paused_total, job.paused_since = self._paused(job), None
+
+    def paused_seconds(self, job):
+        """Seconds the renderer of this job has actually spent waiting at pause checkpoints so far."""
+        with self._lock:
+            return self._paused(job)
+
     def finish(self, job):
         with self._lock:
+            self._close_pause(job)
             self._finished.append(job.id)
             self._current, self._token = None, None
             self._seq += 1
@@ -168,22 +189,29 @@ class JobRegistry:
             if job is None or not job.pause_requested:
                 return False
         waited = False
-        while True:
-            with self._lock:  # state, not the event, decides: resume + pause in quick succession must stay acknowledged
-                if not job.pause_requested or job.stop_requested or interrupted():
-                    break
-                if job.phase != PAUSED:
-                    self._set(job, PAUSED)
-                job.wake.clear()
-            if not waited:
-                waited = True
-                print("\n** PAUSED **")
-            job.wake.wait(PAUSE_POLL_SECONDS)
-        with self._lock:
-            stopped = job.stop_requested or bool(interrupted())
-            job.pause_requested = False
-            if job.phase in (PAUSING, PAUSED):
-                self._set(job, STOPPING if stopped else GENERATING)
+        try:
+            while True:
+                with self._lock:  # state, not the event, decides: resume + pause in quick succession must stay acknowledged
+                    stopped = job.stop_requested or bool(interrupted())
+                    if not job.pause_requested or stopped:
+                        # Decided and applied in one critical section: a new pause that arrives after this is kept.
+                        self._close_pause(job)
+                        job.pause_requested = False
+                        if job.phase in (PAUSING, PAUSED):
+                            self._set(job, STOPPING if stopped else GENERATING)
+                        break
+                    if job.phase != PAUSED:
+                        self._set(job, PAUSED)
+                    if job.paused_since is None:
+                        job.paused_since = self._clock()
+                    job.wake.clear()
+                if not waited:
+                    waited = True
+                    print("\n** PAUSED **")
+                job.wake.wait(PAUSE_POLL_SECONDS)
+        finally:  # a failure or termination while paused must not leave the interval open
+            with self._lock:
+                self._close_pause(job)
         if waited:
             print("** STOP REQUESTED **" if stopped else "** RESUMING **")
         return waited and stopped
@@ -270,6 +298,7 @@ class JobRegistry:
                 phase = UNKNOWN
             return {"id": job_id, "phase": phase, "seq": self._seq,
                     "can_pause": job.pausable if job is not None and job.id == job_id else None,
+                    "paused_seconds": self._paused(job) if job is not None and job.id == job_id else None,
                     "folder": bool(self._outputs.get(job_id))}
 
 

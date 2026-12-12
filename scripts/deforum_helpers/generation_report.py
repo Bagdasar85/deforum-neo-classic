@@ -23,20 +23,30 @@ Timing boundaries (all measured with the monotonic ``time.perf_counter``; one ``
 
 ``total``       Total Job Time. Wall clock of one job iteration in ``run_deforum``: starts at the top of the iteration
                 (right where the job enters the PREPARING phase, before argument processing) and stops immediately
-                before the report is built, i.e. after the renderer, PNG drain, FFmpeg/upscale/interpolation, frame
-                deletion, ``Processed`` construction, persistent-settings save and ``p.close()``. On failure it stops
-                at the failure. One-off work before the job loop (model reload, creating the base ``p`` object) is not
-                included.
+                before the report is built, on every path (completed, interrupted, failed): after the renderer, PNG
+                drain and shutdown, partial-video salvage, postprocessing attempts, frame deletion, ``Processed``
+                construction, persistent-settings save, ``p.close()`` and removal of an empty output folder. Report
+                construction and publication are outside it, as are one-off work before the job loop (model reload,
+                creating the base ``p`` object), queue waiting and result delivery to the browser.
 ``render_loop`` Wall clock around the renderer dispatch in ``run_deforum``: starts at the dispatch block (it includes
                 constructing the PNG writer for 2D/3D) and stops when the selected renderer returns (or raises).
                 Final PNG drain and FFmpeg are NOT included.
-``model_call``  Diffusion / Model Call. Sum of the wall-clock durations of the real ``processing.process_images()``
+``model_call``  Model Pipeline. Sum of the wall-clock durations of the real ``processing.process_images()``
                 calls in ``generate.py`` (both initialisation branches, every retry/reroll). This is the measured
                 Forge processing pipeline call (prompt encode, sampling, VAE, scripts), not an isolated GPU kernel
                 time. Motion-preview mock generation is never counted. It happens inside the render loop.
 ``final_drain`` Wall clock of the explicit final ``AsyncPngWriter.drain()`` in ``run_deforum``, before FFmpeg.
-``ffmpeg``      Wall clock of publishing the base video (``ffmpeg_stitch_video()``, verification and the move into
+``ffmpeg``      Base Video. Wall clock of publishing the base video (``ffmpeg_stitch_video()``, verification and the move into
                 place); omitted when video creation is skipped or the stitch was never invoked. Recorded even when it raises.
+
+``interpolation`` Frame Interpolation: the whole attempt (input preparation, model loading, computation, worker, stitch,
+                publication, its cleanup). ``upscale`` Upscale: preparation, model/executable setup, upscaling, stitch,
+                publication and removal of the upscaled frames. ``gif`` GIF Creation: preparation, encoding, publication.
+                Recorded for attempts that succeed, fail or are cancelled; absent for skipped or unrequested operations.
+                Their FFmpeg time is not part of ``ffmpeg``.
+``paused``      Time the renderer actually waited at pause checkpoints (job_lifecycle.py), present only when > 0, together
+                with ``active_render`` = render_loop - paused and ``active_total`` = total - paused. These are wall
+                clock excluding the user's pause, not CPU/GPU execution time; PNG workers may keep writing while paused.
 
 Writer metrics come from ``AsyncPngWriter.stats()``:
 
@@ -47,6 +57,13 @@ Writer metrics come from ``AsyncPngWriter.stats()``:
 
 The overlapping metrics (``model_call`` is contained in ``render_loop``; ``writer_worker`` overlaps the render loop and
 itself) are never summed into any aggregate. A metric that was not measured is simply absent (``None``).
+
+JSON (schema 1). ``async_png_writer`` (bool: a writer instance was created) and ``conditioning_cache``
+({status: ON|OFF|BYPASSED, hits, misses, bypasses}) keep their historical meaning. Optional additions since 1.038:
+``async_png_writer_state`` {status, reason?, writes_completed?, writes_failed?} and ``conditioning_cache_state``
+{status, reason?}, with status ON / OFF / Unsupported / Bypassed / Not used / Error (Error: writer only). The HTML and
+Copy Report show these. They are absent when the job ended before eligibility was established. Optional timing keys:
+``paused``, ``active_render``, ``active_total``, ``interpolation``, ``upscale``, ``gif``.
 """
 
 import html
@@ -76,6 +93,20 @@ class JobTiming:
         self._lock = threading.Lock()
         self._totals = {}
         self._open = {}
+        self.pause_source = None    # callable: seconds this job has been paused (see finish())
+
+    def finish(self):
+        """Close the job's measurements: the render loop (if a failure left it open), Total Job Time and pause figures."""
+        self.stop("render_loop")
+        self.stop("total")
+        paused = self.pause_source() if self.pause_source is not None else 0.0
+        if paused <= 0:
+            return
+        with self._lock:
+            self._totals["paused"] = paused
+            for source, target in (("render_loop", "active_render"), ("total", "active_total")):
+                if source in self._totals:
+                    self._totals[target] = max(0.0, self._totals[source] - paused)
 
     def start(self, name):
         with self._lock:
@@ -164,25 +195,27 @@ def format_seconds(seconds):
 # (attribute, label, wall_clock) in display order. wall_clock=False -> cumulative / overlapping.
 WALL_ROWS = (
     ("render_loop", "Render Loop"),
+    ("paused", "Paused Time"),
+    ("active_render", "Active Render Time"),
     ("final_drain", "Final PNG Drain"),
-    ("ffmpeg", "FFmpeg / Video Stitching"),
+    ("ffmpeg", "Base Video"),
+    ("interpolation", "Frame Interpolation"),
+    ("upscale", "Upscale"),
+    ("gif", "GIF Creation"),
     ("total", "Total Job Time"),
+    ("active_total", "Active Job Time"),
 )
 CUMULATIVE_ROWS = (
-    ("model_call", "Diffusion / Model Call"),
-    ("writer_worker", "PNG Writer Worker Activity"),
-    ("producer_wait", "Producer Wait / Backpressure"),
+    ("model_call", "Model Pipeline"),
+    ("writer_worker", "PNG Writer Activity"),
+    ("producer_wait", "Producer Wait"),
 )
-TEXT_LABELS = {
-    "render_loop": "Render Loop",
-    "model_call": "Diffusion / Model Call (cumulative, inside Render Loop)",
-    "writer_worker": "PNG Writer Worker Activity (cumulative, overlaps)",
-    "producer_wait": "Producer Wait / Backpressure (cumulative)",
-    "final_drain": "Final PNG Drain",
-    "ffmpeg": "FFmpeg / Video Stitching",
-    "total": "Total Job Time",
-}
-TEXT_ORDER = ("render_loop", "model_call", "writer_worker", "producer_wait", "final_drain", "ffmpeg", "total")
+TEXT_LABELS = dict(WALL_ROWS + CUMULATIVE_ROWS)
+TEXT_LABELS.update(model_call="Model Pipeline (cumulative, inside Render Loop)",
+                   writer_worker="PNG Writer Activity (cumulative, overlaps)",
+                   producer_wait="Producer Wait (cumulative)")
+TEXT_ORDER = ("render_loop", "paused", "active_render", "model_call", "writer_worker", "producer_wait", "final_drain",
+              "ffmpeg", "interpolation", "upscale", "gif", "total", "active_total")
 
 
 def conditioning_cache_snapshot(enabled, cache):
@@ -228,11 +261,14 @@ class GenerationReport:
     """Latest-job report. Every field except ``status`` is optional and shown only when it was actually measured."""
 
     def __init__(self, status, frames=None, output_seconds=None, note=None, async_writer=None, conditioning_cache=None, outputs=None,
-                 **timings):
+                 async_writer_state=None, conditioning_state=None, **timings):
         self.status = status
         self.outputs = outputs  # PostResults (postprocess_results.py); never changes ``status``
         self.async_writer = async_writer  # actual per-job state (True/False); None when unknown
         self.conditioning_cache = dict(conditioning_cache) if conditioning_cache is not None else None
+        # What is displayed; None when the job ended before it could be established (nothing is shown then).
+        self.async_writer_state = dict(async_writer_state) if async_writer_state is not None else None
+        self.conditioning_state = dict(conditioning_state) if conditioning_state is not None else None
         self.frames = frames
         self.output_seconds = output_seconds
         self.note = note
@@ -261,6 +297,18 @@ class GenerationReport:
                 return f"{self.status} · Interpolation cancelled"
         return self.status
 
+    def _cache_counts(self):
+        """The observed hit / miss / bypass counters, or None when nothing was observed."""
+        cache = self.conditioning_cache
+        if cache is None or not (cache["hits"] or cache["misses"] or cache["bypasses"]):
+            return None
+        return cache["hits"], cache["misses"], cache["bypasses"]
+
+    def _optimizations(self):
+        return [(label, state["status"], state.get("reason"))
+                for label, state in (("Async PNG Writer", self.async_writer_state),
+                                     ("Conditioning Cache", self.conditioning_state)) if state is not None]
+
     def _output_rows(self):
         if self.outputs is None:
             return []
@@ -280,6 +328,10 @@ class GenerationReport:
                            ("async_png_writer", self.async_writer), ("conditioning_cache", self.conditioning_cache), ("note", self.note)):
             if value is not None:
                 result[key] = value
+        for key, value in (("async_png_writer_state", self.async_writer_state),
+                           ("conditioning_cache_state", self.conditioning_state)):
+            if value is not None:
+                result[key] = dict(value)
         # Optional additions of schema 1 (1.036), present only when there is something to say.
         if self.outputs is not None:
             if self.outputs.items:
@@ -318,15 +370,11 @@ class GenerationReport:
         if details:
             lines.append("Warning details:")
             lines.extend(f"{label}: {value}" for label, value in details)
-        if self.async_writer is not None:
-            lines.append(f"Async PNG Writer: {'ON' if self.async_writer else 'OFF'}")
-        if self.conditioning_cache is not None:
-            cache = self.conditioning_cache
-            lines.append(f"Conditioning Cache: {cache['status']}")
-            if cache["status"] != "OFF":
-                lines.append(f"Cache Hits: {cache['hits']}")
-                lines.append(f"Cache Misses: {cache['misses']}")
-                lines.append(f"Cache Bypasses: {cache['bypasses']}")
+        for label, status, reason in self._optimizations():
+            lines.append(f"{label}: {status}" + (f" ({reason})" if reason else ""))
+        counts = self._cache_counts()
+        if counts:
+            lines.extend(f"Cache {name}: {count}" for name, count in zip(("Hits", "Misses", "Bypasses"), counts))
         for key in TEXT_ORDER:
             if key in self.timings:
                 lines.append(f"{TEXT_LABELS[key]}: {format_seconds(self.timings[key])}")
@@ -343,13 +391,12 @@ class GenerationReport:
             head.append(f'<span class="neo-report-fact"><b>{self.frames}</b> frames</span>')
         if self.output_seconds is not None:
             head.append(f'<span class="neo-report-fact"><b>{esc(format_seconds(self.output_seconds))}</b> video</span>')
-        if self.async_writer is not None:
-            head.append(f'<span class="neo-report-fact">Async PNG Writer <b>{"ON" if self.async_writer else "OFF"}</b></span>')
-        if self.conditioning_cache is not None:
-            cache = self.conditioning_cache
-            head.append(f'<span class="neo-report-fact">Conditioning Cache <b>{esc(cache["status"])}</b></span>')
-            if cache["status"] != "OFF":
-                head.append(f'<span class="neo-report-fact">Hits <b>{cache["hits"]}</b> · Misses <b>{cache["misses"]}</b> · Bypasses <b>{cache["bypasses"]}</b></span>')
+        for label, status, reason in self._optimizations():
+            suffix = f" ({esc(reason)})" if reason else ""
+            head.append(f'<span class="neo-report-fact">{label} <b>{esc(status)}</b>{suffix}</span>')
+        counts = self._cache_counts()
+        if counts:
+            head.append('<span class="neo-report-fact">Hits <b>{}</b> · Misses <b>{}</b> · Bypasses <b>{}</b></span>'.format(*counts))
         parts = ['<div class="neo-report">', '<div class="neo-report-head">' + "".join(head) + "</div>"]
         if self.diagnostic:
             heading, rows, hint, details = self.diagnostic
@@ -417,7 +464,8 @@ def save_report_json(report, outdir, timestring):
                 pass
 
 
-def build_report(status, timing, writer_stats=None, frames=None, output_seconds=None, note=None, async_writer=None, conditioning_cache=None, outputs=None):
+def build_report(status, timing, writer_stats=None, frames=None, output_seconds=None, note=None, async_writer=None, conditioning_cache=None, outputs=None,
+                 async_writer_state=None, conditioning_state=None):
     """Assemble a report from a ``JobTiming`` and optional ``AsyncPngWriter.stats()``.
 
     ``output_seconds`` is the measured duration of the base video (never derived from the requested FPS); None when
@@ -429,7 +477,8 @@ def build_report(status, timing, writer_stats=None, frames=None, output_seconds=
         timings["producer_wait"] = writer_stats.get("producer_wait_seconds")
     return GenerationReport(status, frames=frames, output_seconds=output_seconds,
                             note=short_note(note) if note else None, async_writer=async_writer,
-                            conditioning_cache=conditioning_cache, outputs=outputs, **timings)
+                            conditioning_cache=conditioning_cache, outputs=outputs, async_writer_state=async_writer_state,
+                            conditioning_state=conditioning_state, **timings)
 
 
 def api_failure_message(error, limit=400):
@@ -452,14 +501,16 @@ def api_failure_message(error, limit=400):
 
 
 def failure_report(note, timing=None, writer_stats=None, frames=None, async_writer=None, conditioning_cache=None, error=None,
-                   output_seconds=None, outputs=None):
+                   output_seconds=None, outputs=None, async_writer_state=None, conditioning_state=None):
     """Report for a job that failed. The note is a short reason (no traceback); details stay in the console."""
     note = "Error: " + str(note)  # "Error" keeps the legacy failure check in ui_elements.generate_wan_video working
     if timing is None:
         report = GenerationReport(STATUS_FAILED, frames=frames, note=short_note(note), async_writer=async_writer, conditioning_cache=conditioning_cache,
-                                  output_seconds=output_seconds, outputs=outputs)
+                                  output_seconds=output_seconds, outputs=outputs, async_writer_state=async_writer_state,
+                                  conditioning_state=conditioning_state)
     else:
         report = build_report(STATUS_FAILED, timing, writer_stats=writer_stats, frames=frames, note=note, async_writer=async_writer, conditioning_cache=conditioning_cache,
-                              output_seconds=output_seconds, outputs=outputs)
+                              output_seconds=output_seconds, outputs=outputs, async_writer_state=async_writer_state,
+                              conditioning_state=conditioning_state)
     report.diagnostic = failure_diagnostic(error)
     return report

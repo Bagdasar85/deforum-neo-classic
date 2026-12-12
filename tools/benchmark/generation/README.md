@@ -60,3 +60,7 @@ Store Frames in RAM off. No local paths or personal prompts.
 
 - Job status carries `outdir` and `timestring`; the report is the source of timings, not HTML.
 - No cancellation guarantee and no model switching through the API; run one benchmark series per model state.
+- Engine 1.038+: `timings.total` also covers cleanup after a failed job; successful runs are measured as before. Optional
+  additions: `timings.paused/active_render/active_total` (only if the job was paused), `timings.interpolation/upscale/gif`
+  (only if attempted), `async_png_writer_state` and `conditioning_cache_state`. `async_png_writer` stays a boolean
+  ("a writer was created"); use the state object for what it actually did.

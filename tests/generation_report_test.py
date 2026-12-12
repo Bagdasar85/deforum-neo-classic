@@ -228,11 +228,11 @@ def test_success_report_text_is_stable_and_complete():
         "Frames: 120",
         "Output Duration: 8.00 s",
         "Render Loop: 74.31 s (1m 14s)",
-        "Diffusion / Model Call (cumulative, inside Render Loop): 61.02 s (1m 01s)",
-        "PNG Writer Worker Activity (cumulative, overlaps): 38.40 s",
-        "Producer Wait / Backpressure (cumulative): 0.00 s",
+        "Model Pipeline (cumulative, inside Render Loop): 61.02 s (1m 01s)",
+        "PNG Writer Activity (cumulative, overlaps): 38.40 s",
+        "Producer Wait (cumulative): 0.00 s",
         "Final PNG Drain: 0.52 s",
-        "FFmpeg / Video Stitching: 1.80 s",
+        "Base Video: 1.80 s",
         "Total Job Time: 77.20 s (1m 17s)",
     ])
 
@@ -242,7 +242,7 @@ def test_interrupted_report_status():
     text = report.to_text()
     assert "Status: Interrupted" in text and "Frames: 7" in text
     assert "Output Duration" not in text  # no video stitched -> no derived duration
-    assert "PNG Writer" not in text and "Producer Wait" not in text  # no async writer -> not measured, not zero
+    assert "PNG Writer" not in text and "Producer Wait" not in text and "Paused" not in text  # no async writer -> not measured, not zero
 
 
 def test_failure_report_has_short_note_no_traceback_no_paths():
@@ -517,37 +517,38 @@ def _text(html_out):
 def test_run_success_async_writer_on_and_off(tmp_path, monkeypatch):
     on = Harness(tmp_path / "a", monkeypatch, async_setting=True) if (tmp_path / "a").mkdir() is None else None
     text = _text(on.run()[3])
-    assert "Status: Completed" in text and "Async PNG Writer: ON" in text and "PNG Writer Worker Activity" in text
+    assert "Status: Completed" in text and "Async PNG Writer: ON" in text and "PNG Writer Activity" in text
     assert "Frames: 4" in text
     data = json.loads((on.outdir / f"{on.timestring}_report.json").read_text(encoding="utf-8"))
     assert data["status"] == "Completed" and data["frames"] == 4 and data["async_png_writer"] is True
     assert "total" in data["timings"]
     off = Harness(tmp_path / "b", monkeypatch, async_setting=False) if (tmp_path / "b").mkdir() is None else None
     text = _text(off.run()[3])
-    assert "Async PNG Writer: OFF" in text and "PNG Writer Worker Activity" not in text
+    assert "Async PNG Writer: OFF" in text and "PNG Writer Activity" not in text
 
 
-@pytest.mark.parametrize("enabled,mode,counts,expected", [
-    (False, "2D", (0, 0, 0), "OFF"),
-    (True, "2D", (8, 2, 1), "ON"),
-    (True, "2D", (0, 1, 0), "ON"),
-    (True, "2D", (0, 0, 3), "BYPASSED"),
-    (True, "2D", (0, 0, 0), "BYPASSED"),
-    (True, "Video Input", (0, 0, 0), "BYPASSED"),
+@pytest.mark.parametrize("enabled,mode,counts,legacy,shown", [
+    (False, "2D", (0, 0, 0), "OFF", "OFF"),
+    (True, "2D", (8, 2, 1), "ON", "ON"),
+    (True, "2D", (0, 1, 0), "ON", "ON"),
+    (True, "2D", (0, 0, 3), "BYPASSED", "Bypassed"),
+    (True, "2D", (0, 0, 0), "BYPASSED", "Not used (no conditioning requests)"),
+    (True, "Video Input", (0, 0, 0), "BYPASSED", "Unsupported (animation mode)"),
 ])
-def test_conditioning_cache_report_actual_state(tmp_path, monkeypatch, enabled, mode, counts, expected):
+def test_conditioning_cache_report_actual_state(tmp_path, monkeypatch, enabled, mode, counts, legacy, shown):
     h = Harness(tmp_path, monkeypatch, cond_setting=enabled, mode=mode, cond_counts=counts)
     page = h.run()[3]
     text = _text(page)
-    assert f"Conditioning Cache: {expected}" in text
-    assert f"Conditioning Cache <b>{expected}</b>" in page
+    assert f"Conditioning Cache: {shown}\n" in text
+    assert f"Conditioning Cache <b>{shown.split(' (')[0]}</b>" in page
     data = json.loads((h.outdir / f"{h.timestring}_report.json").read_text(encoding="utf-8"))
-    assert data["conditioning_cache"] == dict(zip(("status", "hits", "misses", "bypasses"), (expected, *counts)))
-    if expected != "OFF":
+    assert data["conditioning_cache"] == dict(zip(("status", "hits", "misses", "bypasses"), (legacy, *counts)))
+    assert data["conditioning_cache_state"]["status"] == shown.split(" (")[0]
+    if any(counts):
         for label, count in zip(("Hits", "Misses", "Bypasses"), counts):
             assert f"Cache {label}: {count}" in text
     else:
-        assert "Cache Hits:" not in text
+        assert "Cache Hits:" not in text and "Misses" not in page.split("hidden>")[0]
 
 
 @pytest.mark.parametrize("outcome", ["render_failure", "post_failure", "interrupted"])
@@ -565,9 +566,9 @@ def test_conditioning_cache_report_partial_job(tmp_path, monkeypatch, outcome):
 
 def test_writer_state_follows_actual_activation_not_setting(tmp_path, monkeypatch):
     (tmp_path / "a").mkdir()
-    # setting on, but Video Input mode does not permit the async writer -> OFF
+    # setting on, but Video Input mode does not permit the async writer -> not a user OFF
     h = Harness(tmp_path / "a", monkeypatch, async_setting=True, mode="Video Input")
-    assert "Async PNG Writer: OFF" in _text(h.run()[3])
+    assert "Async PNG Writer: Unsupported (animation mode)" in _text(h.run()[3])
 
 
 def test_failure_report_includes_writer_state_frames_and_copy_text(tmp_path, monkeypatch):
@@ -576,8 +577,9 @@ def test_failure_report_includes_writer_state_frames_and_copy_text(tmp_path, mon
     out = h.run()
     html_out = out[3]
     text = _text(html_out)
-    assert out[0] is None and "Status: Failed" in text and "Async PNG Writer: ON" in text
-    assert "Frames: 1" in text and "Async PNG Writer <b>ON</b>" in html_out
+    # the renderer failed before handing a frame to the writer: created, but it did no work
+    assert out[0] is None and "Status: Failed" in text and "Async PNG Writer: Not used (no frame writes)" in text
+    assert "Frames: 1" in text and "Async PNG Writer <b>Not used</b> (no frame writes)" in html_out
     data = json.loads((h.outdir / f"{h.timestring}_report.json").read_text(encoding="utf-8"))
     assert data["status"] == "Failed" and data["frames"] == 1 and data["async_png_writer"] is True
     assert h.close_calls == 1  # closed on render failure too
@@ -591,7 +593,7 @@ def test_ffmpeg_time_recorded_when_stitch_raises_and_job_continues(tmp_path, mon
     h = Harness(tmp_path / "a", monkeypatch, ffmpeg=RuntimeError("no ffmpeg"))
     out = h.run()
     text = _text(out[3])
-    assert "Status: Completed" in text and "FFmpeg / Video Stitching:" in text
+    assert "Status: Completed" in text and "Base Video:" in text
     assert "Output Duration" not in text  # video_created stays false
 
 
@@ -609,7 +611,7 @@ def test_ffmpeg_timing_excludes_mp4_reading(tmp_path, monkeypatch):
     monkeypatch.setattr("builtins.open", slow_open)
     out = h.run()
     monkeypatch.undo()
-    m = re.search(r"FFmpeg / Video Stitching: ([\d.]+) s", _text(out[3]))
+    m = re.search(r"Base Video: ([\d.]+) s", _text(out[3]))
     assert m and float(m.group(1)) < 0.4  # stitch itself sleeps 0.02 s; the 0.5 s read is excluded
 
 
@@ -617,7 +619,7 @@ def test_ffmpeg_not_invoked_is_omitted(tmp_path, monkeypatch):
     (tmp_path / "a").mkdir()
     h = Harness(tmp_path / "a", monkeypatch)
     h.mod.get_ffmpeg_paths = lambda *a: (_ for _ in ()).throw(RuntimeError("paths"))
-    assert "FFmpeg / Video Stitching" not in _text(h.run()[3])
+    assert "Base Video:" not in _text(h.run()[3])
 
 
 def test_post_processing_failure_report_closes_total_and_pipeline(tmp_path, monkeypatch):
@@ -1013,5 +1015,5 @@ def test_eta_schedules_live_in_keyframes_sampler_with_conditional_visibility(ui_
         assert "Batch, Resume & Extras" in path, name
 
 
-def test_version_is_1_037():
-    assert (REPO / "VERSION").read_text(encoding="utf-8").strip() == "1.037"
+def test_version_is_1_038():
+    assert (REPO / "VERSION").read_text(encoding="utf-8").strip() == "1.038"

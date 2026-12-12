@@ -86,8 +86,95 @@ var deforumAction = (function () {
         xhr.send(body ? JSON.stringify(body) : null);
     }
 
+    // ---- live timers: time actually spent paused does not count --------------------------------------------------------
+    // Python measures the pause (job_lifecycle.py) and reports ``paused_seconds``. Two clocks are on screen and neither
+    // knows about it: Forge's progress bar (ETA from wall time) and Gradio's elapsed timer over this job's outputs.
+    // Nothing is touched until this job has really been paused.
+    const PAINT_MS = 100;
+    const TIMER_TEXT = /(\d+(?:\.\d+)?)(?=(?:\/(\d+(?:\.\d+)?))?s\s*$)/;  // "12.3s" or "12.3/45.0s"
+
+    const pausedNow = (current) => current.pausedBase
+        + (current.pausedSince === null ? 0 : (performance.now() - current.pausedSince) / 1000);
+
+    function notePause(current, data) {
+        if (typeof data.paused_seconds !== 'number') return;
+        const waiting = data.phase === 'paused';
+        current.pausedBase = data.paused_seconds;
+        current.pausedSince = waiting ? performance.now() : null;
+        if (!waiting) current.heldBar = null;
+        if ((waiting || data.paused_seconds > 0) && current.painter === null) paint(current);
+    }
+
+    function paint(current) {
+        current.painter = null;
+        if (job !== current) return;
+        const root = gradioApp();
+        const tab = root.getElementById('tab_deforum_interface');
+        const age = (performance.now() - current.startedAt) / 1000;
+        const paused = pausedNow(current);
+        (tab ? tab.querySelectorAll('.progress-text:not(.neo-held-time)') : []).forEach((native) => {
+            const match = native.textContent.match(TIMER_TEXT);
+            let entry = current.timers.get(native);
+            // A clock younger than this job belongs to some other event of the tab.
+            if (!match || (!entry && +match[1] < age - 2)) return;
+            if (!entry) {
+                const copy = native.cloneNode(false);  // same Gradio classes: same place and look
+                copy.classList.add('neo-held-time');
+                native.parentNode.appendChild(copy);
+                native.classList.add('neo-native-time');
+                current.timers.set(native, entry = {copy: copy, wrap: native.parentNode, held: null});
+            }
+            let shown = Math.max(0, +match[1] - paused);
+            if (current.pausedSince === null) entry.held = null;
+            else shown = entry.held = entry.held === null ? shown : entry.held;
+            entry.copy.textContent = native.textContent.replace(TIMER_TEXT, shown.toFixed(1));
+            if (match[2] > 0) {  // Gradio's sweeping ETA background follows the same clock
+                entry.wrap.classList.add('neo-eta-held');
+                entry.wrap.style.setProperty('--neo-eta', 'translateX(' + (Math.min(shown / match[2], 1) * 100 - 100) + '%)');
+            }
+        });
+        current.timers.forEach((entry, native) => {
+            if (native.isConnected === false) { restore(entry, native); current.timers.delete(native); }
+        });
+        current.painter = setTimeout(() => paint(current), PAINT_MS);
+    }
+
+    // The wrapper is remembered: Gradio removes its text node on completion, the wrapper stays for the next event.
+    function restore(entry, native) {
+        entry.copy.remove();
+        native.classList.remove('neo-native-time');
+        entry.wrap.classList.remove('neo-eta-held');
+    }
+
+    // Gradio's own display comes back as it was; called when the job is over or replaced.
+    function releaseTimers(current) {
+        clearTimeout(current.painter);
+        current.painter = null;
+        current.timers.forEach(restore);
+        current.timers.clear();
+    }
+
+    // onProgress of this job's requestProgress(): runs right after Forge has written its bar text.
+    function correctProgress(id, res) {
+        const current = job;
+        if (!current || current.id !== id || !res || !res.eta || !(res.progress > 0)) return;
+        const paused = pausedNow(current);
+        if (!(paused > 0) && current.pausedSince === null) return;
+        const anchor = byId('gallery_container');
+        const holder = anchor && anchor.previousElementSibling;  // Forge inserts .progressDiv right before it
+        const bar = holder && holder.firstElementChild;
+        if (!bar) return;
+        // Forge: eta = elapsed * (1 - p) / p, elapsed = wall time. Take the paused part out of elapsed.
+        const eta = Math.max(0, res.eta - paused * (1 - res.progress) / res.progress);
+        let text = bar.textContent.replace(/ETA: .*$/, 'ETA: ' + formatTime(eta));
+        if (current.pausedSince !== null) text = current.heldBar = current.heldBar || text;
+        bar.textContent = text;
+        setTitle((res.progress * 100).toFixed(0) + '% ' + text.slice(text.indexOf('ETA: ')));
+    }
+
     function finish() {
         clearTimeout(job.timer);
+        releaseTimers(job);
         // A job that ran replaces the displayed result; one that never ran leaves the previous one in place.
         if (job.seen) shownFolder = job.folder ? job.id : null;
         job = null;
@@ -103,6 +190,10 @@ var deforumAction = (function () {
     function apply(current, data) {
         if (job !== current || data.id !== current.id) return;  // response of an earlier job
         if (data.phase === 'done') {
+            if (current.pausedSince !== null) {  // ended while paused: keep what was measured, stop counting
+                current.pausedBase = pausedNow(current);
+                current.pausedSince = null;
+            }
             current.done = current.seen = true;
             current.folder = !!data.folder;
             settle(current);
@@ -112,6 +203,7 @@ var deforumAction = (function () {
         if (data.phase === 'unknown' && current.ended) { finish(); return; }
         if (data.seq < current.seq) return;  // out of order
         current.seq = data.seq;
+        notePause(current, data);
         if (data.phase !== 'unknown') {  // unknown: still queued
             current.seen = true;
             current.phase = data.phase;
@@ -165,10 +257,12 @@ var deforumAction = (function () {
         start(id) {
             if (job) {
                 clearTimeout(job.timer);
+                releaseTimers(job);
                 if (job.folder) shownFolder = job.id;
             }
             job = {id: id, phase: 'generating', seq: 0, failures: 0, ended: false, settled: false, done: false, seen: false,
-                   canPause: null, folder: false, pending: null, polling: false, timer: null};
+                   canPause: null, folder: false, pending: null, polling: false, timer: null,
+                   startedAt: performance.now(), pausedBase: 0, pausedSince: null, heldBar: null, painter: null, timers: new Map()};
             render(job.phase);
             poll(job);
         },
@@ -178,6 +272,7 @@ var deforumAction = (function () {
             job.ended = true;
             poll(job);
         },
+        progress: correctProgress,
         // Gradio has delivered (or failed) the Generate callback.
         callbackSettled() {
             if (!job) return;
@@ -210,6 +305,8 @@ function submit_deforum(){
     deforumAction.start(id)
     requestProgress(id, gradioApp().getElementById('deforum_gallery_container'), gradioApp().getElementById('deforum_gallery'), function(){
         deforumAction.progressEnded(id)
+    }, function(res){
+        deforumAction.progress(id, res)
     })
 
     var res = create_submit_args(arguments)
