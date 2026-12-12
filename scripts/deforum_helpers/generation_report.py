@@ -35,8 +35,8 @@ Timing boundaries (all measured with the monotonic ``time.perf_counter``; one ``
                 Forge processing pipeline call (prompt encode, sampling, VAE, scripts), not an isolated GPU kernel
                 time. Motion-preview mock generation is never counted. It happens inside the render loop.
 ``final_drain`` Wall clock of the explicit final ``AsyncPngWriter.drain()`` in ``run_deforum``, before FFmpeg.
-``ffmpeg``      Wall clock of the ``ffmpeg_stitch_video()`` invocation only; omitted when video creation is skipped or
-                the stitch was never invoked. Recorded even when the invocation raises.
+``ffmpeg``      Wall clock of publishing the base video (``ffmpeg_stitch_video()``, verification and the move into
+                place); omitted when video creation is skipped or the stitch was never invoked. Recorded even when it raises.
 
 Writer metrics come from ``AsyncPngWriter.stats()``:
 
@@ -63,6 +63,9 @@ STATUS_INTERRUPTED = "Interrupted"
 STATUS_FAILED = "Failed"
 
 MAX_NOTE_CHARS = 120
+MAX_WARNINGS = 10
+MAX_DETAIL_CHARS = 400
+_SOURCE_LABELS = (("source_frames", "Source PNG frames"), ("input_frames", "Input frames"))
 
 
 class JobTiming:
@@ -142,6 +145,15 @@ def short_note(message, limit=MAX_NOTE_CHARS):
     return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
 
 
+def bounded_detail(message, limit=MAX_DETAIL_CHARS):
+    """One path-free line keeping both ends of a long diagnostic: tools such as FFmpeg print the actual cause last."""
+    text = _PATH_RE.sub("<path>", " ".join(str(message).split()))
+    if len(text) <= limit:
+        return text
+    head = limit // 3
+    return text[:head].rstrip() + " … " + text[-(limit - head - 3):].lstrip()
+
+
 def format_seconds(seconds):
     if seconds >= 60:
         minutes, rest = divmod(int(round(seconds)), 60)
@@ -215,8 +227,10 @@ def failure_diagnostic(error):
 class GenerationReport:
     """Latest-job report. Every field except ``status`` is optional and shown only when it was actually measured."""
 
-    def __init__(self, status, frames=None, output_seconds=None, note=None, async_writer=None, conditioning_cache=None, **timings):
+    def __init__(self, status, frames=None, output_seconds=None, note=None, async_writer=None, conditioning_cache=None, outputs=None,
+                 **timings):
         self.status = status
+        self.outputs = outputs  # PostResults (postprocess_results.py); never changes ``status``
         self.async_writer = async_writer  # actual per-job state (True/False); None when unknown
         self.conditioning_cache = dict(conditioning_cache) if conditioning_cache is not None else None
         self.frames = frames
@@ -228,6 +242,37 @@ class GenerationReport:
             raise TypeError(f"unknown timing field(s): {sorted(unknown)}")
         self.timings = {k: v for k, v in timings.items() if v is not None}
 
+    @property
+    def warnings(self):
+        if self.outputs is None:
+            return []
+        warnings = [short_note(message, 300) for message in self.outputs.warnings]
+        if len(warnings) > MAX_WARNINGS:
+            warnings[MAX_WARNINGS - 1:] = [f"{len(warnings) - MAX_WARNINGS + 1} more warnings; see the console."]
+        return warnings
+
+    @property
+    def headline(self):
+        """Presentation of the status; the machine-readable ``status`` value stays unchanged."""
+        if self.status != STATUS_FAILED and self.outputs is not None:
+            if self.outputs.warnings:
+                return f"{self.status} · Warning"
+            if self.outputs.cancelled:
+                return f"{self.status} · Interpolation cancelled"
+        return self.status
+
+    def _output_rows(self):
+        if self.outputs is None:
+            return []
+        rows = [(item.label, item.display) for item in self.outputs.items]
+        rows += [(label, getattr(self.outputs, key).capitalize()) for key, label in _SOURCE_LABELS if getattr(self.outputs, key)]
+        return rows
+
+    def _warning_details(self):
+        if self.outputs is None:
+            return []
+        return [(item.label, bounded_detail(item.detail)) for item in self.outputs.items if item.detail][:MAX_WARNINGS]
+
     def to_dict(self):
         """Machine-readable version of the same report; all timings are unrounded seconds."""
         result = {"schema_version": 1, "status": self.status, "timings": dict(self.timings)}
@@ -235,11 +280,20 @@ class GenerationReport:
                            ("async_png_writer", self.async_writer), ("conditioning_cache", self.conditioning_cache), ("note", self.note)):
             if value is not None:
                 result[key] = value
+        # Optional additions of schema 1 (1.036), present only when there is something to say.
+        if self.outputs is not None:
+            if self.outputs.items:
+                result["outputs"] = [{"id": item.id, "label": item.label, "result": item.result} for item in self.outputs.items]
+            for key, _ in _SOURCE_LABELS:
+                if getattr(self.outputs, key):
+                    result[key] = getattr(self.outputs, key)
+            if self.warnings:
+                result["warnings"] = self.warnings
         return result
 
     def to_text(self):
         """Stable plain-text block used by the Copy action. Fixed line order; absent values are omitted."""
-        lines = ["Deforum Generation Report", f"Status: {self.status}"]
+        lines = ["Deforum Generation Report", f"Status: {self.headline}"]
         if self.diagnostic:
             heading, rows, hint, details = self.diagnostic
             lines.append(f"Error: {heading}")
@@ -255,6 +309,15 @@ class GenerationReport:
             lines.append(f"Frames: {self.frames}")
         if self.output_seconds is not None:
             lines.append(f"Output Duration: {format_seconds(self.output_seconds)}")
+        rows = self._output_rows()
+        if rows:
+            lines.append("Outputs:")
+            lines.extend(f"{label}: {value}" for label, value in rows)
+        lines.extend(f"Warning: {message}" for message in self.warnings)
+        details = self._warning_details()
+        if details:
+            lines.append("Warning details:")
+            lines.extend(f"{label}: {value}" for label, value in details)
         if self.async_writer is not None:
             lines.append(f"Async PNG Writer: {'ON' if self.async_writer else 'OFF'}")
         if self.conditioning_cache is not None:
@@ -273,7 +336,9 @@ class GenerationReport:
         """Markup for the fixed-size ``#html_log_deforum`` slot; carries the copy text in a hidden element."""
         esc = html.escape
         status_class = {STATUS_COMPLETED: "ok", STATUS_INTERRUPTED: "warn"}.get(self.status, "bad")
-        head = [f'<span class="neo-report-status neo-report-{status_class}">{esc(self.status)}</span>']
+        if self.status != STATUS_FAILED and self.warnings:
+            status_class = "alert"
+        head = [f'<span class="neo-report-status neo-report-{status_class}">{esc(self.headline)}</span>']
         if self.frames is not None:
             head.append(f'<span class="neo-report-fact"><b>{self.frames}</b> frames</span>')
         if self.output_seconds is not None:
@@ -298,6 +363,19 @@ class GenerationReport:
             parts.append('</details></section>')
         elif self.note:
             parts.append(f'<div class="neo-report-note">{esc(self.note)}</div>')
+        for message in self.warnings:
+            parts.append(f'<div class="neo-report-warning">Warning: {esc(message)}</div>')
+        rows = self._output_rows()
+        if rows:
+            parts.append('<div class="neo-report-outputs"><div class="neo-report-sub">Outputs</div>')
+            parts.extend(f'<div class="neo-report-row"><span class="neo-report-k">{esc(label)}</span>'
+                         f'<span class="neo-report-v">{esc(value)}</span></div>' for label, value in rows)
+            parts.append('</div>')
+        details = self._warning_details()
+        if details:
+            parts.append('<details class="neo-report-error-details"><summary>Warning details</summary>')
+            parts.extend(f'<div>{esc(label)}: {esc(value)}</div>' for label, value in details)
+            parts.append('</details>')
 
         def column(title, rows):
             cells = [f'<div class="neo-report-sub">{esc(title)}</div>']
@@ -339,23 +417,19 @@ def save_report_json(report, outdir, timestring):
                 pass
 
 
-def build_report(status, timing, writer_stats=None, frames=None, fps=None, video_created=False, note=None, async_writer=None, conditioning_cache=None, video_frames=None):
+def build_report(status, timing, writer_stats=None, frames=None, output_seconds=None, note=None, async_writer=None, conditioning_cache=None, outputs=None):
     """Assemble a report from a ``JobTiming`` and optional ``AsyncPngWriter.stats()``.
 
-    Output duration is derived (``frames / fps``) only when a video was actually stitched from those frames;
-    ``video_frames`` is the length of the stitched sequence when it differs from ``frames`` (partial result).
+    ``output_seconds`` is the measured duration of the base video (never derived from the requested FPS); None when
+    there is no verified video or its metadata is unavailable.
     """
-    output_seconds = None
-    stitched = video_frames if video_frames is not None else frames
-    if video_created and stitched and fps and fps > 0:
-        output_seconds = stitched / float(fps)
     timings = {name: timing.get(name) for name in TEXT_LABELS if name not in ("writer_worker", "producer_wait")}
     if writer_stats:
         timings["writer_worker"] = writer_stats.get("worker_seconds")
         timings["producer_wait"] = writer_stats.get("producer_wait_seconds")
     return GenerationReport(status, frames=frames, output_seconds=output_seconds,
                             note=short_note(note) if note else None, async_writer=async_writer,
-                            conditioning_cache=conditioning_cache, **timings)
+                            conditioning_cache=conditioning_cache, outputs=outputs, **timings)
 
 
 def api_failure_message(error, limit=400):
@@ -378,13 +452,14 @@ def api_failure_message(error, limit=400):
 
 
 def failure_report(note, timing=None, writer_stats=None, frames=None, async_writer=None, conditioning_cache=None, error=None,
-                   fps=None, video_created=False, video_frames=None):
+                   output_seconds=None, outputs=None):
     """Report for a job that failed. The note is a short reason (no traceback); details stay in the console."""
     note = "Error: " + str(note)  # "Error" keeps the legacy failure check in ui_elements.generate_wan_video working
     if timing is None:
-        report = GenerationReport(STATUS_FAILED, frames=frames, note=short_note(note), async_writer=async_writer, conditioning_cache=conditioning_cache)
+        report = GenerationReport(STATUS_FAILED, frames=frames, note=short_note(note), async_writer=async_writer, conditioning_cache=conditioning_cache,
+                                  output_seconds=output_seconds, outputs=outputs)
     else:
         report = build_report(STATUS_FAILED, timing, writer_stats=writer_stats, frames=frames, note=note, async_writer=async_writer, conditioning_cache=conditioning_cache,
-                              fps=fps, video_created=video_created, video_frames=video_frames)
+                              output_seconds=output_seconds, outputs=outputs)
     report.diagnostic = failure_diagnostic(error)
     return report

@@ -51,6 +51,15 @@ def start_server():
     yield
 
 
+REAL_PROBE = po.probe_video
+
+
+@pytest.fixture(autouse=True)
+def fake_probe(monkeypatch):
+    """The helper tests write placeholder bytes instead of real videos (the real FFmpeg test restores the probe)."""
+    monkeypatch.setattr(po, "probe_video", lambda path: po.VideoInfo())
+
+
 def touch_frames(outdir, indices, ts=TS):
     for n in indices:
         (Path(outdir) / f"{ts}_{n:09d}.png").write_bytes(b"x")
@@ -298,7 +307,7 @@ def test_interrupt_does_not_delete_images_or_run_gif_upscale(tmp_path, monkeypat
     h2.mod.handle_imgs_deletion = lambda **k: seen2.append("imgs")
     h2.mod.make_gifski_gif = lambda **k: seen2.append("gif")
     h2.run()
-    assert seen2 == ["gif", "imgs"]  # normal completion unchanged
+    assert seen2 == ["gif"]  # a GIF that produced no file keeps the source frames
 
 
 @pytest.mark.parametrize("setting,expected_calls", [(True, 1), (False, 0)])
@@ -508,7 +517,8 @@ def _ffmpeg():
 
 
 @pytest.mark.skipif(_ffmpeg() is None, reason="FFmpeg is not available")
-def test_real_ffmpeg_partial_stitch_frame_count(tmp_path):
+def test_real_ffmpeg_partial_stitch_frame_count(tmp_path, monkeypatch):
+    monkeypatch.setattr(po, "probe_video", REAL_PROBE)
     exe = _ffmpeg()
     for n in range(5, 12):  # resumed numbering: frames 5..11
         Image.new("RGB", (64, 64), (n * 20, 10, 10)).save(tmp_path / f"{TS}_{n:09d}.png")

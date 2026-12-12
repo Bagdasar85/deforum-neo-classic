@@ -19,7 +19,8 @@
 No Forge imports: pure Python so it can be unit-tested without a Forge installation.
 
 ``find_frame_sequence`` determines the usable contiguous PNG run of one output identity (``<timestring>_<9 digits>.png``);
-``stitch_base_video`` stitches exactly that run and never leaves a half-written or replaced MP4 behind on failure.
+``publish_video`` / ``stitch_base_video`` move a video into place only after it was verified, so a failed attempt never
+leaves behind a half-written video or replaces a valid one.
 """
 
 import os
@@ -99,16 +100,68 @@ def discard_cancelled_frames(folder, keep):
         pass  # the frames simply stay where they are
 
 
+@dataclass(frozen=True)
+class VideoInfo:
+    """Metadata read from a video file; None = not reliably available (never guessed)."""
+    frames: int = None
+    fps: float = None
+
+    @property
+    def duration(self):
+        return self.frames / self.fps if self.frames and self.fps else None
+
+
+@dataclass
+class StitchStatus:
+    """Optional muxing steps of one stitch; an error of None on a requested step means it succeeded."""
+    audio_requested: bool = False
+    audio_error: str = None
+    subtitles_requested: bool = False
+    subtitles_error: str = None
+
+
+@dataclass
+class PublishedVideo:
+    info: VideoInfo
+    stitch: StitchStatus = None
+
+
+def probe_video(path):
+    """VideoInfo of a nonempty file with a readable video stream, else None. Reads the header and one frame only."""
+    import cv2
+    if not path or not os.path.isfile(path) or os.path.getsize(path) <= 0:
+        return None
+    capture = cv2.VideoCapture(str(path))
+    try:
+        if not capture.isOpened() or not capture.read()[0]:
+            return None
+        frames = capture.get(cv2.CAP_PROP_FRAME_COUNT)
+        fps = capture.get(cv2.CAP_PROP_FPS)
+    finally:
+        capture.release()
+    return VideoInfo(frames=int(round(frames)) if 0 < frames < 1e9 else None, fps=float(fps) if 0 < fps < 1e6 else None)
+
+
+def verify_video(path):
+    """VideoInfo of a freshly written video; raises when FFmpeg produced nothing usable."""
+    if not os.path.isfile(path) or os.path.getsize(path) <= 0:
+        raise RuntimeError("FFmpeg reported success but produced no video file.")
+    info = probe_video(path)
+    if info is None:
+        raise RuntimeError("FFmpeg reported success but the produced file has no readable video stream.")
+    return info
+
+
 def publish_video(stitch_fn, outmp4_path, **stitch_kwargs):
-    """``stitch_fn`` into a private folder next to the target, then move into place: a failed attempt never replaces
-    or leaves behind a half-written video."""
+    """``stitch_fn`` into a private folder next to the target, verify, then move into place: a failed attempt never
+    replaces or leaves behind a half-written video."""
     work = tempfile.mkdtemp(prefix=".deforum_video_", dir=os.path.dirname(os.path.abspath(outmp4_path)))
     try:
         tmp_path = os.path.join(work, os.path.basename(outmp4_path))
-        stitch_fn(outmp4_path=tmp_path, **stitch_kwargs)
-        if not os.path.isfile(tmp_path) or os.path.getsize(tmp_path) <= 0:
-            raise RuntimeError("FFmpeg reported success but produced no video file.")
+        status = stitch_fn(outmp4_path=tmp_path, **stitch_kwargs)
+        info = verify_video(tmp_path)
         os.replace(tmp_path, outmp4_path)
+        return PublishedVideo(info, status)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -120,6 +173,8 @@ class StitchResult:
     error: Exception = None   # FFmpeg / finalization error, None when no attempt failed
     attempted: bool = False
     sequence: FrameSequence = None
+    info: VideoInfo = None        # of the created video
+    stitch: StitchStatus = None
 
 
 def stitch_base_video(stitch_fn, outdir, timestring, mp4_path, **stitch_kwargs):
@@ -142,9 +197,8 @@ def stitch_base_video(stitch_fn, outdir, timestring, mp4_path, **stitch_kwargs):
         fd, tmp_path = tempfile.mkstemp(prefix=f".{timestring}_partial_", suffix=".mp4", dir=outdir)
         os.close(fd)  # Windows: FFmpeg must be able to open the path itself
         # -frames:v is a frame *count*, not an ending index; -start_number is the actual first index.
-        stitch_fn(outmp4_path=tmp_path, stitch_from_frame=sequence.start, stitch_to_frame=sequence.count, **stitch_kwargs)
-        if not os.path.isfile(tmp_path) or os.path.getsize(tmp_path) <= 0:
-            raise RuntimeError("FFmpeg reported success but produced no video file.")
+        result.stitch = stitch_fn(outmp4_path=tmp_path, stitch_from_frame=sequence.start, stitch_to_frame=sequence.count, **stitch_kwargs)
+        result.info = verify_video(tmp_path)
         os.replace(tmp_path, mp4_path)
         result.created = True
         result.frames = sequence.count

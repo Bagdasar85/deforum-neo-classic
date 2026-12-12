@@ -23,6 +23,7 @@ import shutil
 from modules.shared import opts
 from torch.hub import download_url_to_file
 
+from .interpolation_io import FrameIOError
 from .rendering.util import log_utils
 
 
@@ -64,8 +65,11 @@ def duplicate_pngs_from_folder(from_folder, to_folder, img_batch_id, orig_vid_na
                 shutil.copy(original_img_path, temp_convert_raw_png_path)
             else:
                 image = cv2.imread(original_img_path)
+                if image is None:
+                    raise FrameIOError(f"Could not read interpolation input frame {f}")
                 new_path = os.path.join(temp_convert_raw_png_path, f)
-                cv2.imwrite(new_path, image, [cv2.IMWRITE_PNG_COMPRESSION, 0])
+                if not cv2.imwrite(new_path, image, [cv2.IMWRITE_PNG_COMPRESSION, 0]):
+                    raise FrameIOError(f"Could not write interpolation input frame {f}")
     return frames_handled
 
 

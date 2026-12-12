@@ -316,6 +316,8 @@ class Engines:
         monkeypatch.setattr(torch.jit, "load", lambda *a, **k: FilmModel())
         monkeypatch.setattr(torch.Tensor, "cuda", lambda self, *a, **k: self)
         import deforum_helpers.frame_interpolation as fi
+        import deforum_helpers.partial_output as partial
+        monkeypatch.setattr(partial, "probe_video", lambda path: partial.VideoInfo())
         self.fi = fi
 
         self.outdir = tmp_path / "out"
@@ -486,21 +488,26 @@ def test_run_without_cancel_is_unchanged_and_next_job_is_clean(job_harness):
         results.append(kw["cancel"].cancelled())
         if len(results) == 1:
             h.registry.request_cancel_interpolation("job")
+        interpolated.write_bytes(b"mp4")
+        return str(interpolated)
 
     h.mod.process_video_interpolation = interpolate  # an engine that never looks: the note stays truthful
+    interpolated = h.outdir / "interp.mp4"
     assert "Interpolation cancelled" in _text(h.run()[3]) and h.deleted == []
     text = _text(h.run()[3])
     assert results == [False, False] and "Interpolation cancelled" not in text and len(h.deleted) == 1
 
 
-def test_run_interpolation_error_is_still_a_failure(job_harness):
+def test_run_interpolation_error_is_a_warning_not_a_failure(job_harness):
     h = job_harness()
 
     def interpolate(**kw):
         raise RuntimeError("model broke")
 
     h.mod.process_video_interpolation = interpolate
-    assert "Status: Failed" in _text(h.run()[3])
+    text = _text(h.run()[3])
+    assert "Status: Completed · Warning" in text and "RIFE x2: Failed" in text and h.deleted == []
+    assert "complete_job" in h.calls and "fail_job" not in h.calls
     assert h.registry.status("job")["phase"] == "done"
 
 

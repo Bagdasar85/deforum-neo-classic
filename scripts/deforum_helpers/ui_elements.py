@@ -634,7 +634,7 @@ Each prompt will be smoothly connected using I2V continuity!"""
             # run_deforum returns (images, seed, info, comments)
             images, seed, info, comments = result
             
-            if comments and "Error" in str(comments):
+            if comments and "Status: Failed" in str(comments):  # a postprocessing warning is not a failure
                 return f"❌ Wan generation failed: {comments}"
             else:
                 return f"✅ Wan video generation completed successfully!\n📊 Job ID: {job_id}\n💡 Check the Output tab for your video files."

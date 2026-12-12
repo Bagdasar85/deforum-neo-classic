@@ -367,6 +367,9 @@ Contact the authors: https://deforum.github.io/
 #tab_deforum_interface #html_log_deforum .neo-report-ok { color: var(--neo-accent); }
 #tab_deforum_interface #html_log_deforum .neo-report-warn { color: var(--neo-text); }
 #tab_deforum_interface #html_log_deforum .neo-report-bad { color: #E0848A; }
+#tab_deforum_interface #html_log_deforum .neo-report-alert,
+#tab_deforum_interface #html_log_deforum .neo-report-warning { color: #D9B36C; }
+#tab_deforum_interface #html_log_deforum .neo-report-outputs { margin-bottom: var(--neo-space-1); }
 #tab_deforum_interface #html_log_deforum .neo-report-fact { color: var(--neo-text-subdued); }
 #tab_deforum_interface #html_log_deforum .neo-report-fact b { color: var(--neo-text); font-weight: 600; }
 #tab_deforum_interface #html_log_deforum .neo-report-note { color: var(--neo-text-subdued); margin-bottom: var(--neo-space-1); }

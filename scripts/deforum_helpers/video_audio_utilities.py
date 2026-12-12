@@ -36,6 +36,7 @@ from pkg_resources import resource_filename
 
 from .general_utils import checksum, clean_gradio_path_strings, debug_print
 from .http_client import get_http_client
+from .partial_output import StitchStatus, verify_video
 from .rich import console
 
 SUPPORTED_IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "bmp", "webp"]
@@ -245,7 +246,23 @@ def download_audio(audio_path):
     return audio_path
 
 
-# Stitch images to a h264 mp4 video using ffmpeg
+def _mux_into(ffmpeg_location, mux_args, outmp4_path):
+    """One optional muxing step, written into a private folder: ``outmp4_path`` is replaced only by a verified video."""
+    work = tempfile.mkdtemp(prefix=".deforum_mux_", dir=os.path.dirname(os.path.abspath(outmp4_path)))
+    try:
+        temp_path = os.path.join(work, "mux.mp4")
+        process = subprocess.Popen([ffmpeg_location, *mux_args, temp_path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        stdout, stderr = process.communicate()
+        if process.returncode != 0:
+            raise RuntimeError(stderr)
+        verify_video(temp_path)
+        os.replace(temp_path, outmp4_path)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+# Stitch images to a h264 mp4 video using ffmpeg.
+# Raises when the video itself could not be stitched; returns a StitchStatus for the optional audio / subtitle steps.
 def ffmpeg_stitch_video(ffmpeg_location=None, fps=None, outmp4_path=None, stitch_from_frame=0, stitch_to_frame=None,
                         imgs_path=None, add_soundtrack=None, audio_path=None, crf=17, preset='veryslow', srt_path=None):
     start_time = time.time()
@@ -301,10 +318,10 @@ def ffmpeg_stitch_video(ffmpeg_location=None, fps=None, outmp4_path=None, stitch
         print(f"\r{msg_to_print}", flush=True)
         raise Exception(f'Error stitching frames to video. Actual runtime error:{e}')
     
+    status = StitchStatus()
     add_soundtrack_status = None
-    add_soundtrack_success = None
-    temp_file = None
     if add_soundtrack != 'None':
+        status.audio_requested = True
         try:
             # Use the previously downloaded audio path
             if downloaded_audio_path is not None:
@@ -312,60 +329,27 @@ def ffmpeg_stitch_video(ffmpeg_location=None, fps=None, outmp4_path=None, stitch
             else:
                 # Fallback to download now if it wasn't downloaded earlier
                 audio_path = download_audio(audio_path)
-                
+
             audio_add_start_time = time.time()
-            cmd = [
-                ffmpeg_location,
-                '-i',
-                outmp4_path,
-                '-i',
-                audio_path,
-                '-map', '0:v',
-                '-map', '1:a',
-                '-c:v', 'copy',
-                '-shortest',
-                outmp4_path+'.temp.mp4'
-            ]
-            process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
-            stdout, stderr = process.communicate()
-            if process.returncode != 0:
-                raise RuntimeError(stderr)
-            os.replace(outmp4_path+'.temp.mp4', outmp4_path)
+            _mux_into(ffmpeg_location, ['-i', outmp4_path, '-i', audio_path, '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-shortest'],
+                      outmp4_path)
             add_soundtrack_status = f"\rFFmpeg audio embedding \033[0;32mdone\033[0m in {time.time() - audio_add_start_time:.2f} seconds!"
-            add_soundtrack_success = True
         except Exception as e:
+            status.audio_error = str(e)[-600:] or type(e).__name__
             add_soundtrack_status = f"\rError adding audio to video: {e}"
-            add_soundtrack_success = False
-        finally:
-            if temp_file is not None:
-                file_path = Path(temp_file.name)
-                file_path.unlink(missing_ok=True)
-            
+
     add_srt = opts.data.get("deforum_save_gen_info_as_srt", False) and opts.data.get("deforum_embed_srt", False) and srt_path is not None
     add_srt_status = None
-    add_srt_success = None
     if add_srt:
+        status.subtitles_requested = True
         try:
             srt_add_start_time = time.time()
-            cmd = [
-                ffmpeg_location,
-                '-i', outmp4_path,
-                '-i', srt_path,
-                '-c', 'copy',
-                '-c:s', 'mov_text',
-                '-metadata:s:s:0', 'title=Deforum Data',
-                outmp4_path+'.temp.mp4'
-            ]
-            process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
-            stdout, stderr = process.communicate()
-            if process.returncode != 0:
-                raise RuntimeError(stderr)
-            os.replace(outmp4_path+'.temp.mp4', outmp4_path)
+            _mux_into(ffmpeg_location, ['-i', outmp4_path, '-i', srt_path, '-c', 'copy', '-c:s', 'mov_text', '-metadata:s:s:0', 'title=Deforum Data'],
+                      outmp4_path)
             add_srt_status = f"\rFFmpeg subtitle embedding \033[0;32mdone\033[0m in {time.time() - srt_add_start_time:.2f} seconds!"
-            add_srt_success = True
         except Exception as e:
+            status.subtitles_error = str(e)[-600:] or type(e).__name__
             add_srt_status = f"\rError adding subtitles to video: {e}"
-            add_srt_success = False
 
     print("\r" + " " * len(msg_to_print), end="", flush=True)
     print(f"\r{msg_to_print}", flush=True)
@@ -373,12 +357,13 @@ def ffmpeg_stitch_video(ffmpeg_location=None, fps=None, outmp4_path=None, stitch
     status_summary = f"\rVideo stitching \033[0;32mdone\033[0m in {time.time() - start_time:.2f} seconds!"
     if add_soundtrack_status:
         print(add_soundtrack_status, flush=True)
-        status_summary += " Audio embedded successfully." if add_soundtrack_success else " Sorry, no audio - see above for errors."
+        status_summary += " Audio embedded successfully." if status.audio_error is None else " Sorry, no audio - see above for errors."
     if add_srt_status:
         print(add_srt_status, flush=True)
-        status_summary += " Subtitles embedded successfully." if add_srt_success else " Sorry, no subtitles - see above for errors."
+        status_summary += " Subtitles embedded successfully." if status.subtitles_error is None else " Sorry, no subtitles - see above for errors."
 
     print(status_summary, flush=True)
+    return status
 
 def get_frame_name(path):
     name = os.path.basename(path)
@@ -481,32 +466,43 @@ def make_gifski_gif(imgs_raw_path, imgs_batch_id, fps, models_folder, current_us
     # blink the msg in the cli until action is done
     console.print(msg_to_print, style="blink yellow", end="") 
     start_time = time.time()
-    gifski_location = os.path.join(models_folder, 'gifski' + ('.exe' if current_user_os == 'Windows' else ''))
     final_gif_path = os.path.join(imgs_raw_path, imgs_batch_id + '.gif')
-    if current_user_os == "Linux":
-        input_img_pattern = imgs_batch_id + '_0*.png'
-        input_img_files = [os.path.join(imgs_raw_path, file) for file in sorted(glob.glob(os.path.join(imgs_raw_path, input_img_pattern)))]
-        cmd = [gifski_location, '-o', final_gif_path] + input_img_files + ['--fps', str(fps), '--quality', str(95)]
-    elif current_user_os == "Windows":
-        input_img_pattern_for_gifski = os.path.join(imgs_raw_path, imgs_batch_id + '_0*.png')
-        cmd = [gifski_location, '-o', final_gif_path, input_img_pattern_for_gifski, '--fps', str(fps), '--quality', str(95)]
-    else: # should never this else as we check before, but just in case
-        print("\r" + " " * len(msg_to_print), end="", flush=True)
-        print(f"\r{msg_to_print}", flush=True)
-        raise Exception(f"No support for OS type: {current_user_os}")
-        
-    check_and_download_gifski(models_folder, current_user_os)
-
+    # Written into a private folder first: a failed attempt never replaces an earlier GIF or counts it as its own.
+    work = tempfile.mkdtemp(prefix=".deforum_gif_", dir=os.path.abspath(imgs_raw_path))
     try:
-        process = subprocess.run(cmd, capture_output=True, check=True, text=True, cwd=(models_folder if current_user_os == 'Mac' else None))
-        print("\r" + " " * len(msg_to_print), end="", flush=True)
-        print(f"\r{msg_to_print}", flush=True)
-        print(f"GIF stitching \033[0;32mdone\033[0m in {time.time() - start_time:.2f} seconds!")
+        temp_gif_path = os.path.join(work, imgs_batch_id + '.gif')
+        _run_gifski(temp_gif_path, imgs_raw_path, imgs_batch_id, fps, models_folder, current_user_os)
+        if not os.path.isfile(temp_gif_path) or os.path.getsize(temp_gif_path) <= 0:
+            raise RuntimeError("Gifski reported success but produced no GIF file.")
+        os.replace(temp_gif_path, final_gif_path)
     except Exception as e:
         print("\r" + " " * len(msg_to_print), end="", flush=True)
         print(f"\r{msg_to_print}", flush=True)
-        print(f"GIF stitching *failed* with error:\n{e}")
-        
+        reason = getattr(e, "stderr", None) or str(e)
+        print(f"GIF stitching *failed* with error:\n{reason}")
+        raise RuntimeError(f"GIF stitching failed: {str(reason)[-600:]}") from e
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    print("\r" + " " * len(msg_to_print), end="", flush=True)
+    print(f"\r{msg_to_print}", flush=True)
+    print(f"GIF stitching \033[0;32mdone\033[0m in {time.time() - start_time:.2f} seconds!")
+    return final_gif_path
+
+def _run_gifski(output_path, imgs_raw_path, imgs_batch_id, fps, models_folder, current_user_os):
+    gifski_location = os.path.join(models_folder, 'gifski' + ('.exe' if current_user_os == 'Windows' else ''))
+    if current_user_os == "Linux":
+        input_img_pattern = imgs_batch_id + '_0*.png'
+        input_img_files = [os.path.join(imgs_raw_path, file) for file in sorted(glob.glob(os.path.join(imgs_raw_path, input_img_pattern)))]
+        cmd = [gifski_location, '-o', output_path] + input_img_files + ['--fps', str(fps), '--quality', str(95)]
+    elif current_user_os == "Windows":
+        input_img_pattern_for_gifski = os.path.join(imgs_raw_path, imgs_batch_id + '_0*.png')
+        cmd = [gifski_location, '-o', output_path, input_img_pattern_for_gifski, '--fps', str(fps), '--quality', str(95)]
+    else: # should never this else as we check before, but just in case
+        raise Exception(f"No support for OS type: {current_user_os}")
+
+    check_and_download_gifski(models_folder, current_user_os)
+    subprocess.run(cmd, capture_output=True, check=True, text=True, cwd=(models_folder if current_user_os == 'Mac' else None))
+
 def handle_imgs_deletion(vid_path=None, imgs_folder_path=None, batch_id=None):
     try:
         total_imgs_to_delete = count_matching_frames(imgs_folder_path, batch_id)

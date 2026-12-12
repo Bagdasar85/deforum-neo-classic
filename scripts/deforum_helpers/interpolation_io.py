@@ -20,6 +20,10 @@ both threads have terminated.
 import queue
 import threading
 
+class FrameIOError(OSError):
+    """An interpolation frame could not be read or written."""
+
+
 _END = object()
 _POLL = 0.05  # seconds
 

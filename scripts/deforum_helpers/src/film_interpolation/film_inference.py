@@ -7,11 +7,20 @@ import torch
 import numpy as np
 import cv2
 from .film_util import load_image
+from deforum_helpers.interpolation_io import FrameIOError
 import time
 from types import SimpleNamespace
 from modules.shared import cmd_opts
 import warnings
 warnings.filterwarnings("ignore")
+
+def write_frame(path, frame):
+    try:
+        written = cv2.imwrite(path, frame)
+    except Exception as exc:
+        raise FrameIOError(f"Could not write interpolated frame {path}: {exc}") from exc
+    if not written:
+        raise FrameIOError(f"Could not write interpolated frame {path}")
 
 def run_film_interp_infer(
     model_path = None,
@@ -122,10 +131,10 @@ def run_film_interp_infer(
                 frame_path = os.path.join(args.save_folder, f"frame_{next_number:09d}.png")
                 # last pair, save all frames including the last one
                 if len(image_paths) - 2 == outer_loop_count:
-                    cv2.imwrite(frame_path, frame)
+                    write_frame(frame_path, frame)
                 else: # not last pair, don't save the last frame
                     if not i == len(frames) - 1:
-                        cv2.imwrite(frame_path, frame)
+                        write_frame(frame_path, frame)
                 next_number += 1
     finally:
         # remove FILM model from memory (also on cancel / error)

@@ -221,7 +221,7 @@ FULL_WRITER = {"worker_seconds": 38.4, "producer_wait_seconds": 0.0}
 
 
 def test_success_report_text_is_stable_and_complete():
-    report = gr_mod.build_report(gr_mod.STATUS_COMPLETED, _full_timing(), FULL_WRITER, frames=120, fps=15, video_created=True)
+    report = gr_mod.build_report(gr_mod.STATUS_COMPLETED, _full_timing(), FULL_WRITER, frames=120, output_seconds=8.0)
     assert report.to_text() == "\n".join([
         "Deforum Generation Report",
         "Status: Completed",
@@ -238,7 +238,7 @@ def test_success_report_text_is_stable_and_complete():
 
 
 def test_interrupted_report_status():
-    report = gr_mod.build_report(gr_mod.STATUS_INTERRUPTED, _full_timing(), None, frames=7, fps=10, video_created=False)
+    report = gr_mod.build_report(gr_mod.STATUS_INTERRUPTED, _full_timing(), None, frames=7)
     text = report.to_text()
     assert "Status: Interrupted" in text and "Frames: 7" in text
     assert "Output Duration" not in text  # no video stitched -> no derived duration
@@ -269,16 +269,16 @@ def test_absent_fields_are_omitted_never_zero():
     assert "neo-report-row" not in page and "frames" not in page and " s<" not in page
 
 
-def test_output_duration_only_when_video_created_and_fps_valid():
+def test_output_duration_only_when_measured():
     t = gr_mod.JobTiming()
-    for frames, fps, created, shown in ((30, 15, True, True), (30, 15, False, False), (30, 0, True, False), (None, 15, True, False)):
-        text = gr_mod.build_report("Completed", t, None, frames=frames, fps=fps, video_created=created).to_text()
+    for seconds, shown in ((2.0, True), (None, False)):
+        text = gr_mod.build_report("Completed", t, None, frames=30, output_seconds=seconds).to_text()
         assert ("Output Duration" in text) is shown
 
 
 def test_report_contains_no_prompts_or_settings(tmp_path):
     prompt = "a secret positive prompt about dragons"
-    report = gr_mod.build_report("Completed", _full_timing(), FULL_WRITER, frames=3, fps=10, video_created=True)
+    report = gr_mod.build_report("Completed", _full_timing(), FULL_WRITER, frames=3, output_seconds=0.3)
     for blob in (report.to_text(), report.to_html()):
         assert prompt not in blob and "seed" not in blob.lower() and "sampler" not in blob.lower()
         assert "\\" not in blob and ".png" not in blob and "hash" not in blob.lower()
@@ -288,7 +288,7 @@ def test_html_structure_copytext_and_escaping():
     report = gr_mod.failure_report("<script>alert(1)</script> & more", gr_mod.JobTiming())
     page = report.to_html()
     assert "<script>" not in page and "&lt;script&gt;" in page
-    ok = gr_mod.build_report("Completed", _full_timing(), FULL_WRITER, frames=120, fps=15, video_created=True)
+    ok = gr_mod.build_report("Completed", _full_timing(), FULL_WRITER, frames=120, output_seconds=8.0)
     page = ok.to_html()
     assert page.count('class="neo-report-copytext"') == 1 and "hidden" in page
     # The hidden copy text equals to_text() (HTML-escaped) and nothing else.
@@ -336,7 +336,7 @@ def test_timing_boundaries_wired_in_sources():
     assert "timing.start('render_loop')" in run_src and "timing.stop('render_loop')" in run_src
     assert "timing.measure('final_drain')" in run_src and "timing.measure('ffmpeg')" in run_src
     assert run_src.index("timing.start('total')") < run_src.index("process_args(args_dict, i)")
-    assert run_src.index("timing.measure('final_drain')") < run_src.index("ffmpeg_stitch_video(outmp4_path=mp4_path")
+    assert run_src.index("timing.measure('final_drain')") < run_src.index("publish_video(ffmpeg_stitch_video, mp4_path")
     assert "return processed.images, root.timestring, generation_info_js, report_html" in run_src
     assert "processed.info" not in run_src.split("return processed.images")[1].split("\n")[0]
 
@@ -452,12 +452,21 @@ class Harness:
             time.sleep(0.02)
             if ffmpeg:
                 raise ffmpeg
+            start, n = kw["stitch_from_frame"], 0
+            while n < kw["stitch_to_frame"] and (outdir / f"{timestring}_{start + n:09d}.png").exists():
+                n += 1
+            h.video_frames = n
             Path(kw["outmp4_path"]).write_bytes(b"mp4")
 
         def interpolate(**kw):
             h.interp_calls.append(kw)
             if interp_error:
                 raise interp_error
+            path = outdir / "interp.mp4"
+            path.write_bytes(b"mp4")
+            return str(path)
+
+        self.video_frames = None
 
         def boom(*a, **k):
             raise post_error
@@ -469,8 +478,11 @@ class Harness:
         _stub(pkg + ".save_images", dump_frames_cache=lambda root: None, reset_frames_cache=lambda root: None)
         _stub(pkg + ".frame_interpolation", process_video_interpolation=interpolate)
         _stub(pkg + ".general_utils", get_deforum_version=lambda: "v", get_commit_date=lambda: "d")
-        _stub(pkg + ".upscaling", make_upscale_v2=lambda **k: None)
-        _stub(pkg + ".video_audio_utilities", ffmpeg_stitch_video=stitch, make_gifski_gif=boom if (make_gif and post_error) else (lambda **k: None),
+        upscaled = SimpleNamespace(info=None, stitch=None)
+        gif = outdir / "g.gif"
+        gif.write_bytes(b"gif")
+        _stub(pkg + ".upscaling", make_upscale_v2=lambda **k: upscaled)
+        _stub(pkg + ".video_audio_utilities", ffmpeg_stitch_video=stitch, make_gifski_gif=boom if (make_gif and post_error) else (lambda **k: str(gif)),
               handle_imgs_deletion=lambda **k: None, handle_input_frames_deletion=lambda **k: None, handle_cn_frames_deletion=lambda *a: None,
               get_ffmpeg_params=lambda: ("ff", 1, "p"), get_ffmpeg_paths=lambda *a: ("img", str(mp4), None, None))
         _stub(pkg + ".settings", save_settings_from_animation_run=boom if (post_error and not make_gif) else (lambda *a, **k: None))
@@ -481,6 +493,14 @@ class Harness:
         self.mod = importlib.util.module_from_spec(spec)
         sys.modules[pkg + ".run_deforum"] = self.mod
         spec.loader.exec_module(self.mod)
+        partial = sys.modules[pkg + ".partial_output"]
+
+        def probe(path):
+            if not path or not os.path.isfile(path) or os.path.getsize(path) <= 0:
+                return None
+            return partial.VideoInfo(frames=h.video_frames, fps=10.0)
+
+        partial.probe_video = self.mod.probe_video = probe
 
     def run(self):
         args = ["job", None, None, False]
@@ -596,7 +616,7 @@ def test_ffmpeg_not_invoked_is_omitted(tmp_path, monkeypatch):
     (tmp_path / "a").mkdir()
     h = Harness(tmp_path / "a", monkeypatch)
     h.mod.get_ffmpeg_paths = lambda *a: (_ for _ in ()).throw(RuntimeError("paths"))
-    assert "FFmpeg" not in _text(h.run()[3])
+    assert "FFmpeg / Video Stitching" not in _text(h.run()[3])
 
 
 def test_post_processing_failure_report_closes_total_and_pipeline(tmp_path, monkeypatch):
@@ -613,7 +633,8 @@ def test_gif_failure_is_reported(tmp_path, monkeypatch):
     (tmp_path / "a").mkdir()
     h = Harness(tmp_path / "a", monkeypatch, make_gif=True, post_error=RuntimeError("gifski broke"))
     text = _text(h.run()[3])
-    assert "Status: Failed" in text and "gifski broke" in text and h.close_calls == 1
+    assert "Status: Completed · Warning" in text and "gifski broke" in text and "GIF: Failed" in text and h.close_calls == 1
+    assert "complete_job" in h.calls and "fail_job" not in h.calls
 
 
 def test_cleanup_failure_does_not_mask_original_exception(tmp_path, monkeypatch):
@@ -990,5 +1011,5 @@ def test_eta_schedules_live_in_keyframes_sampler_with_conditional_visibility(ui_
         assert "Batch, Resume & Extras" in path, name
 
 
-def test_version_is_1_035():
-    assert (REPO / "VERSION").read_text(encoding="utf-8").strip() == "1.035"
+def test_version_is_1_036():
+    assert (REPO / "VERSION").read_text(encoding="utf-8").strip() == "1.036"

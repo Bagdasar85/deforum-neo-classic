@@ -13,7 +13,7 @@ from .model.pytorch_msssim import ssim_matlab
 
 from deforum_helpers.video_audio_utilities import ffmpeg_stitch_video
 from deforum_helpers.general_utils import duplicate_pngs_from_folder
-from deforum_helpers.interpolation_io import FrameWorkers
+from deforum_helpers.interpolation_io import FrameIOError, FrameWorkers
 from deforum_helpers.partial_output import claim_dir, discard_cancelled_frames, publish_video
 
 warnings.filterwarnings("ignore")
@@ -38,8 +38,11 @@ def run_rife_new_video_infer(
         keep_imgs=False,
         orig_vid_name = None,
         srt_path = None,
-        cancel = None):
+        cancel = None,
+        status = None): # optional dict receiving the failed stage / error / audio results; the return value is unchanged
 
+    status = {} if status is None else status
+    status["stage"] = "preparation"
     args = SimpleNamespace()
     args.output = output
     args.modelDir = model
@@ -141,6 +144,7 @@ def run_rife_new_video_infer(
         I1 = torch.from_numpy(np.transpose(lastframe, (2, 0, 1))).to(device, non_blocking=True).unsqueeze(0).float() / 255.
         I1 = pad_image(I1, args.fp16, padding)
         temp = None  # save lastframe when processing static frame
+        status["stage"] = "computation"
 
         while True:
             if cancel is not None:
@@ -208,23 +212,28 @@ def run_rife_new_video_infer(
 
     print(f"Interpolation \033[0;32mdone\033[0m in {time.time()-start_time:.2f} seconds!")
     # stitch video from interpolated frames, and add audio if needed
+    status["stage"] = "stitching"
     try:
         print (f"*Passing interpolated frames to ffmpeg...*")
-        vid_out_path = stitch_video(args.img_batch_id, args.fps, frames_folder, args.audio_track, args.ffmpeg_location, args.interp_x_amount, args.slow_mo_enabled, args.slow_mo_x_amount, args.ffmpeg_crf, args.ffmpeg_preset, args.keep_imgs, args.orig_vid_name, srt_path=srt_path)
+        vid_out_path = stitch_video(args.img_batch_id, args.fps, frames_folder, args.audio_track, args.ffmpeg_location, args.interp_x_amount, args.slow_mo_enabled, args.slow_mo_x_amount, args.ffmpeg_crf, args.ffmpeg_preset, args.keep_imgs, args.orig_vid_name, srt_path=srt_path, status=status)
         # remove folder with raw (non-interpolated) vid input frames in case of input VID and not PNGs
         if orig_vid_name is not None:
-            shutil.rmtree(raw_output_imgs_path)
+            shutil.rmtree(raw_output_imgs_path, ignore_errors=True)
         return vid_out_path
     except Exception as e:
+        status["error"] = e
         print(f'Video stitching gone wrong. *Interpolated frames were saved to HD as backup!*. Actual error: {e}')
     
 def read_frame(img_path):
-    return cv2.imdecode(np.fromfile(img_path, dtype=np.uint8), cv2.IMREAD_UNCHANGED)[:, :, ::-1].copy()
+    image = cv2.imdecode(np.fromfile(img_path, dtype=np.uint8), cv2.IMREAD_UNCHANGED)
+    if image is None:
+        raise FrameIOError(f"Could not read interpolation frame {img_path}")
+    return image[:, :, ::-1].copy()
 
 def write_frame(folder, index, item):
     filename = '{}/{:0>9d}.png'.format(folder, index)
     if not cv2.imwrite(filename, item[:, :, ::-1]):
-        raise OSError(f"Could not write interpolated frame {filename}")
+        raise FrameIOError(f"Could not write interpolated frame {filename}")
 
 def make_inference(model, I0, I1, n, scale):
     if model.version >= 3.9:
@@ -250,7 +259,7 @@ def pad_image(img, fp16, padding):
         return F.pad(img, padding)
 
 # TODO: move to fream_interpolation and add FILM to it!
-def stitch_video(img_batch_id, fps, img_folder_path, audio_path, ffmpeg_location, interp_x_amount, slow_mo_enabled, slow_mo_x_amount, f_crf, f_preset, keep_imgs, orig_vid_name, srt_path=None):
+def stitch_video(img_batch_id, fps, img_folder_path, audio_path, ffmpeg_location, interp_x_amount, slow_mo_enabled, slow_mo_x_amount, f_crf, f_preset, keep_imgs, orig_vid_name, srt_path=None, status=None):
     parent_folder = os.path.dirname(img_folder_path)
     grandparent_folder = os.path.dirname(parent_folder)
     if orig_vid_name is not None:
@@ -269,13 +278,17 @@ def stitch_video(img_batch_id, fps, img_folder_path, audio_path, ffmpeg_location
         
     exception_raised = False
     try:
-        publish_video(ffmpeg_stitch_video, mp4_path, ffmpeg_location=ffmpeg_location, fps=fps, stitch_from_frame=0, stitch_to_frame=1000000, imgs_path=t, add_soundtrack=add_soundtrack, audio_path=audio_path, crf=f_crf, preset=f_preset, srt_path=srt_path)
+        published = publish_video(ffmpeg_stitch_video, mp4_path, ffmpeg_location=ffmpeg_location, fps=fps, stitch_from_frame=0, stitch_to_frame=1000000, imgs_path=t, add_soundtrack=add_soundtrack, audio_path=audio_path, crf=f_crf, preset=f_preset, srt_path=srt_path)
+        if status is not None:
+            status["stitch"] = published.stitch
     except Exception as e:
         exception_raised = True
+        if status is not None:
+            status["error"] = e
         print(f"An error occurred while stitching the video: {e}")
 
     if not exception_raised and not keep_imgs:
-        shutil.rmtree(img_folder_path)
+        shutil.rmtree(img_folder_path, ignore_errors=True)
 
     if (keep_imgs and orig_vid_name is not None) or (orig_vid_name is not None and exception_raised is True):
         shutil.move(img_folder_path, grandparent_folder)
