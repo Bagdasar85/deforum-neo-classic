@@ -20,7 +20,7 @@ from rife.inference_video import run_rife_new_video_infer
 from .video_audio_utilities import get_quick_vid_info, vid2frames, media_file_has_audio, extract_number, ffmpeg_stitch_video
 from film_interpolation.film_inference import run_film_interp_infer
 from .general_utils import duplicate_pngs_from_folder, checksum, convert_images_from_list
-from .partial_output import claim_dir, discard_cancelled_frames, publish_video
+from .partial_output import claim_dir, discard_cancelled_frames, publish_video, require_frame_sequence
 from modules.shared import opts
 
 DEBUG_MODE = opts.data.get("deforum_debug_mode_enabled", False)
@@ -189,18 +189,22 @@ def prepare_film_inference(deforum_models_path, x_am, sl_enabled, sl_am, keep_im
 
     print (f"*Passing interpolated frames to ffmpeg...*")
     exception_raised = False
+    complete = False  # frames are only discarded once the video is known to contain all of them
     status["stage"] = "stitching"
     try:
-        published = publish_video(ffmpeg_stitch_video, interp_vid_path, ffmpeg_location=f_location, fps=fps, stitch_from_frame=0, stitch_to_frame=999999999, imgs_path=img_path_for_ffmpeg, add_soundtrack=add_soundtrack, audio_path=audio_track, crf=f_crf, preset=f_preset, srt_path=srt_path)
-        status["stitch"] = published.stitch
+        expected = require_frame_sequence(frames_folder, "frame_")
+        published = publish_video(ffmpeg_stitch_video, interp_vid_path, expected_frames=expected, ffmpeg_location=f_location, fps=fps, stitch_from_frame=0, stitch_to_frame=999999999, imgs_path=img_path_for_ffmpeg, add_soundtrack=add_soundtrack, audio_path=audio_track, crf=f_crf, preset=f_preset, srt_path=srt_path)
+        complete = published.info.frames == expected
+        status.update(stitch=published.stitch, expected=expected, frames=published.info.frames)
     except Exception as e:
         exception_raised = True
         status["error"] = e
         print(f"An error occurred while stitching the video: {e}")
 
-    if orig_vid_name and (keep_imgs or exception_raised):
+    keep = keep_imgs or not complete
+    if orig_vid_name and keep:
         shutil.move(frames_folder, parent_folder)
-    if not keep_imgs and not exception_raised:
+    if not keep:
         if fps <= 450: # keep interp frames automatically if out_vid fps is above 450
             shutil.rmtree(frames_folder, ignore_errors=True)
     # remove folder with raw (non-interpolated) vid input frames in case of input VID and not PNGs

@@ -495,6 +495,10 @@ try:
     result["icon_style_html"] = comps[by_elem["deforum_toolbar_icon_style"][0]]["props"].get("value")
     result["show_deps"] = [[comps[o]["props"].get("elem_id") for o in d["outputs"]] for d in deps_for("deforum_show_video_btn")]
     result["update_deps"] = [[comps[o]["props"].get("elem_id") for o in d["outputs"]] for d in deps_for("deforum_update_video_btn")]
+    video_ids = ["deforum_video_area", "deforum_close_video_btn", "deforum_update_video_btn", "deforum_show_video_btn"]
+    result["video_close_after_generate"] = [d.get("trigger_after") is not None and not d["inputs"] for d in cfg["dependencies"]
+                                            if [comps.get(o, {}).get("props", {}).get("elem_id") for o in d["outputs"]] == video_ids
+                                            and any(t[1] == "then" for t in d["targets"])]
     result["close_deps"] = [[comps[o]["props"].get("elem_id") for o in d["outputs"]] for d in deps_for("deforum_close_video_btn")]
     result["report_slot_is_html"] = comps[by_elem["html_log_deforum"][0]]["type"]
 except Exception:

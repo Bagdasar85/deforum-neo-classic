@@ -464,6 +464,7 @@ class Harness:
                 raise interp_error
             path = outdir / "interp.mp4"
             path.write_bytes(b"mp4")
+            kw["status"].update(expected=5, frames=5)
             return str(path)
 
         self.video_frames = None
@@ -478,7 +479,7 @@ class Harness:
         _stub(pkg + ".save_images", dump_frames_cache=lambda root: None, reset_frames_cache=lambda root: None)
         _stub(pkg + ".frame_interpolation", process_video_interpolation=interpolate)
         _stub(pkg + ".general_utils", get_deforum_version=lambda: "v", get_commit_date=lambda: "d")
-        upscaled = SimpleNamespace(info=None, stitch=None)
+        upscaled = SimpleNamespace(info=SimpleNamespace(frames=3), stitch=None, frames_dir=None)
         gif = outdir / "g.gif"
         gif.write_bytes(b"gif")
         _stub(pkg + ".upscaling", make_upscale_v2=lambda **k: upscaled)
@@ -776,6 +777,7 @@ def test_ui_single_toolbar_row(ui_facts):
 def test_ui_video_buttons_wiring(ui_facts):
     expected = ["deforum_video_area", "deforum_close_video_btn", "deforum_update_video_btn", "deforum_show_video_btn"]
     assert ui_facts["show_deps"] == ui_facts["update_deps"] == ui_facts["close_deps"] == [expected]
+    assert ui_facts["video_close_after_generate"] == [True]  # an open viewer is closed once the new result arrives
 
 
 def test_toolbar_icons_tooltips_and_css():
@@ -1011,5 +1013,5 @@ def test_eta_schedules_live_in_keyframes_sampler_with_conditional_visibility(ui_
         assert "Batch, Resume & Extras" in path, name
 
 
-def test_version_is_1_036():
-    assert (REPO / "VERSION").read_text(encoding="utf-8").strip() == "1.036"
+def test_version_is_1_037():
+    assert (REPO / "VERSION").read_text(encoding="utf-8").strip() == "1.037"

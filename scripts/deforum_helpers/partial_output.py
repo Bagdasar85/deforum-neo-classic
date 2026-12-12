@@ -42,6 +42,46 @@ class FrameSequence:
         return self.start + self.count - 1
 
 
+def _frame_indices(folder, prefix):
+    """Indices of the finished ``<prefix><9 digits>.png`` files in ``folder``; raises OSError when it cannot be listed."""
+    pattern = re.compile(r"^" + re.escape(prefix) + r"(\d{9})\.png$")
+    with os.scandir(folder) as entries:
+        return {int(m.group(1)) for entry in entries if (m := pattern.match(entry.name)) and entry.is_file()}
+
+
+def count_frames_on_disk(outdir, timestring):
+    """Frame PNGs of this run that exist now; None when that cannot be established (never read as "none left")."""
+    try:
+        return len(_frame_indices(outdir, f"{timestring}_"))
+    except (OSError, TypeError):
+        return None
+
+
+class FrameCoverageError(RuntimeError):
+    """An interpolation frame sequence or its video is incomplete; the message is meant for the report."""
+
+
+def require_frame_sequence(folder, prefix=""):
+    """Number of prepared interpolation frames; they must run 0..N-1, the range the stitch consumes."""
+    indices = _frame_indices(folder, prefix)
+    if not indices:
+        raise FrameCoverageError("no interpolated frames were produced.")
+    missing = max(indices) + 1 - len(indices)
+    if missing:
+        raise FrameCoverageError(f"the interpolated frame sequence is incomplete ({missing} of {max(indices) + 1} frames missing).")
+    return len(indices)
+
+
+def discard_frames(folder, timestring):
+    """Delete only the frame PNGs of this run from a folder of this attempt, and the folder once it is empty."""
+    for index in _frame_indices(folder, f"{timestring}_"):
+        os.remove(os.path.join(folder, f"{timestring}_{index:09d}.png"))
+    try:
+        os.rmdir(folder)
+    except OSError:
+        pass  # something else (for example kept interpolated frames) lives there
+
+
 def find_frame_sequence(outdir, timestring):
     """Usable contiguous run of finished frame PNGs of this run.
 
@@ -51,14 +91,8 @@ def find_frame_sequence(outdir, timestring):
     """
     if not outdir or not timestring:
         return FrameSequence()
-    pattern = re.compile(r"^" + re.escape(str(timestring)) + r"_(\d{9})\.png$")
-    indices = set()
     try:
-        with os.scandir(outdir) as entries:
-            for entry in entries:
-                match = pattern.match(entry.name)
-                if match and entry.is_file():
-                    indices.add(int(match.group(1)))
+        indices = _frame_indices(outdir, f"{timestring}_")
     except OSError:
         return FrameSequence()
     if not indices:
@@ -118,6 +152,7 @@ class StitchStatus:
     audio_error: str = None
     subtitles_requested: bool = False
     subtitles_error: str = None
+    encoded_frames: int = None   # of the video before muxing (audio may legitimately shorten it); None = unknown
 
 
 @dataclass
@@ -152,7 +187,7 @@ def verify_video(path):
     return info
 
 
-def publish_video(stitch_fn, outmp4_path, **stitch_kwargs):
+def publish_video(stitch_fn, outmp4_path, expected_frames=None, **stitch_kwargs):
     """``stitch_fn`` into a private folder next to the target, verify, then move into place: a failed attempt never
     replaces or leaves behind a half-written video."""
     work = tempfile.mkdtemp(prefix=".deforum_video_", dir=os.path.dirname(os.path.abspath(outmp4_path)))
@@ -160,6 +195,11 @@ def publish_video(stitch_fn, outmp4_path, **stitch_kwargs):
         tmp_path = os.path.join(work, os.path.basename(outmp4_path))
         status = stitch_fn(outmp4_path=tmp_path, **stitch_kwargs)
         info = verify_video(tmp_path)
+        if expected_frames is not None:  # an encode that lost frames never replaces an existing video
+            muxed = status is not None and (status.audio_requested or status.subtitles_requested)
+            encoded = status.encoded_frames if muxed else info.frames
+            if encoded is not None and encoded != expected_frames:
+                raise FrameCoverageError(f"the encoded video contains {encoded} of {expected_frames} interpolated frames.")
         os.replace(tmp_path, outmp4_path)
         return PublishedVideo(info, status)
     finally:
@@ -175,6 +215,7 @@ class StitchResult:
     sequence: FrameSequence = None
     info: VideoInfo = None        # of the created video
     stitch: StitchStatus = None
+    path: str = None              # of the created video
 
 
 def stitch_base_video(stitch_fn, outdir, timestring, mp4_path, **stitch_kwargs):
@@ -200,7 +241,7 @@ def stitch_base_video(stitch_fn, outdir, timestring, mp4_path, **stitch_kwargs):
         result.stitch = stitch_fn(outmp4_path=tmp_path, stitch_from_frame=sequence.start, stitch_to_frame=sequence.count, **stitch_kwargs)
         result.info = verify_video(tmp_path)
         os.replace(tmp_path, mp4_path)
-        result.created = True
+        result.created, result.path = True, mp4_path
         result.frames = sequence.count
     except Exception as exc:
         result.error = exc

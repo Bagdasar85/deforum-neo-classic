@@ -569,13 +569,15 @@ def test_real_upscale_publication(real, monkeypatch, tmp_path):
                                   ffmpeg_preset="ultrafast", fps=10, stitch_from_frame=0, stitch_to_frame=20, audio_path=None,
                                   add_soundtrack="None")
 
-    assert upscale(_ffmpeg()).info.frames == 20
+    result = upscale(_ffmpeg())
+    assert result.info.frames == 20 and not Path(result.frames_dir).exists()  # keep_imgs=False: own frames and folder removed
     video = real.out / f"{TS}_Upscaled_x2.mp4"
     before = video.read_bytes()
     with pytest.raises(Exception):
         upscale("definitely-not-ffmpeg")
     assert video.read_bytes() == before and leftovers(real.out) == []
     assert not (real.out / f"{TS}_upscaled" / "temp_raw_imgs_to_upscale").exists()
+    assert len(list((real.out / f"{TS}_upscaled").glob("*.png"))) == 20  # a failed publication keeps the upscaled frames
     assert len(list(real.out.glob(f"{TS}_0*.png"))) == 20
 
 
@@ -612,3 +614,351 @@ def test_real_run_deforum_delete_images(real, tmp_path, monkeypatch, audio_secon
         assert "Status: Completed\n" in text and "Output Duration: 2.00 s" in text and left == 0
     else:
         assert "Status: Completed · Warning" in text and "of 20 saved frames" in text and left == 20
+
+
+# --------------------------------------------------------------------------- 002: upscale -> interpolation dependency (mocked)
+
+def write_frames(folder, numbers=range(3)):
+    folder.mkdir(exist_ok=True)
+    for n in numbers:
+        (folder / f"{TS}_{n:09d}.png").write_bytes(b"x")
+
+
+def upscaling(h, numbers=range(3)):
+    """make_upscale_v2 stand-in: its own frame folder, as claim_dir would give a second attempt."""
+    owned = h.outdir / f"{TS}_upscaled_1"
+
+    def upscale(**kw):
+        assert kw["keep_imgs"] is True  # retention is decided by run_deforum, after dependent processing
+        write_frames(owned, numbers)
+        info = sys.modules[PKG + ".partial_output"].VideoInfo(frames=len(numbers), fps=10.0)
+        return SimpleNamespace(info=info, stitch=None, frames_dir=str(owned))
+
+    h.mod.make_upscale_v2 = upscale
+    return owned
+
+
+def consuming_interpolation(h, fail=None, cancel=False):
+    seen = []
+
+    def interpolate(**kw):
+        source = Path(kw["raw_output_imgs_path"])
+        seen.append((source, len(list(source.glob(f"{TS}_00000000?.png")))))
+        if cancel:
+            assert h.mod.job_registry.request_cancel_interpolation("job")
+            kw["cancel"].raise_if_cancelled()
+        if fail:
+            raise fail
+        path = source / "interp.mp4"
+        path.write_bytes(b"mp4")
+        kw["status"].update(expected=5, frames=5)
+        return str(path)
+
+    h.mod.process_video_interpolation = interpolate
+    return seen
+
+
+def dependent(tmp_path, monkeypatch, keep, **upscale_kw):
+    extra = dict(INTERP, **UPSCALE, frame_interpolation_use_upscaled=True)
+    extra["r_upscale_keep_imgs"] = keep
+    h = make(tmp_path, monkeypatch, video_extra=extra)
+    write_frames(h.outdir / f"{TS}_upscaled", range(7))  # stale frames of an earlier attempt
+    return h, upscaling(h, **upscale_kw)
+
+
+@pytest.mark.parametrize("keep", [True, False])
+def test_interpolation_consumes_this_attempts_upscaled_frames(tmp_path, monkeypatch, keep):
+    h, owned = dependent(tmp_path, monkeypatch, keep)
+    seen = consuming_interpolation(h)
+    text = _text(h.run()[3])
+    assert seen == [(owned, 3)] and "RIFE x2: Created" in text and "Status: Completed\n" in text
+    assert owned.exists() is keep and (h.outdir / "interp_upscaled.mp4").is_file() and frames(h) == 3
+    assert len(list((h.outdir / f"{TS}_upscaled").glob("*.png"))) == 7
+
+
+@pytest.mark.parametrize("cancel", [False, True], ids=["failed", "cancelled"])
+def test_unfinished_dependent_interpolation_keeps_upscaled_frames(tmp_path, monkeypatch, cancel):
+    h, owned = dependent(tmp_path, monkeypatch, keep=False)
+    consuming_interpolation(h, fail=None if cancel else RuntimeError("model broke"), cancel=cancel)
+    text = _text(h.run()[3])
+    assert f"RIFE x2: {'Cancelled' if cancel else 'Failed'}" in text and len(list(owned.glob("*.png"))) == 3 and frames(h) == 3
+
+
+def test_missing_upscaled_frames_skip_the_dependent_interpolation(tmp_path, monkeypatch):
+    h, owned = dependent(tmp_path, monkeypatch, keep=False, numbers=range(2))
+    seen = consuming_interpolation(h)
+    text = _text(h.run()[3])
+    assert seen == [] and "RIFE x2: Skipped" in text and "not every frame was upscaled" in text
+    assert "Status: Completed · Warning" in text and len(list(owned.glob("*.png"))) == 2 and results(h)["interpolation"] == "skipped"
+
+
+def test_stale_use_upscaled_checkbox_without_upscaling_uses_the_original_frames(tmp_path, monkeypatch):
+    h = make(tmp_path, monkeypatch, video_extra=dict(INTERP, frame_interpolation_use_upscaled=True))
+    write_frames(h.outdir / f"{TS}_upscaled", range(7))
+    seen = consuming_interpolation(h)
+    text = _text(h.run()[3])
+    assert seen == [(h.outdir, 3)] and "Status: Completed\n" in text and "Skipped" not in text
+
+
+@pytest.mark.parametrize("keep", [True, False])
+def test_upscale_without_dependency_applies_the_retention_setting(tmp_path, monkeypatch, keep):
+    h = make(tmp_path, monkeypatch, video_extra=dict(UPSCALE, r_upscale_keep_imgs=keep))
+    owned = upscaling(h)
+    assert "Status: Completed\n" in _text(h.run()[3]) and owned.exists() is keep
+
+
+# --------------------------------------------------------------------------- 002: interpolated video coverage (mocked report)
+
+@pytest.mark.parametrize("video_frames,audio,expected", [
+    (None, False, "could not be verified"),
+    (4, False, "contains 4 of 5 interpolated frames. "),
+    (4, True, "because adding the audio ended it early"),
+], ids=["unknown", "short", "short-audio"])
+def test_unresolved_interpolation_coverage_warns_and_blocks_deletion(tmp_path, monkeypatch, video_frames, audio, expected):
+    h = make(tmp_path, monkeypatch, video_extra=dict(INTERP, delete_imgs=True))
+
+    def interpolate(**kw):
+        stitch = status(h, audio_requested=audio, encoded_frames=5 if audio else None)
+        kw["status"].update(expected=5, frames=video_frames, stitch=stitch)
+        (h.outdir / "interp.mp4").write_bytes(b"mp4")
+        return str(h.outdir / "interp.mp4")
+
+    h.mod.process_video_interpolation = interpolate
+    page = h.run()[3]
+    text = _text(page)
+    assert "Status: Completed · Warning" in text and expected in text and frames(h) == 3 and "Source PNG frames: Preserved" in text
+    assert any(expected in warning and warning in page for warning in data(h)["warnings"])
+
+
+def test_coverage_error_is_reported_as_an_incomplete_sequence(tmp_path, monkeypatch):
+    h = make(tmp_path, monkeypatch, video_extra=dict(INTERP, delete_imgs=True))
+    po = sys.modules[PKG + ".partial_output"]
+    interpolation(h, stage="stitching", error=po.FrameCoverageError("the interpolated frame sequence is incomplete (1 of 5 frames missing)."))
+    text = _text(h.run()[3])
+    assert "RIFE x2: Failed" in text and "1 of 5 frames missing" in text and frames(h) == 3
+
+
+def test_unconfirmed_deletion_is_not_reported_as_deleted(tmp_path, monkeypatch):
+    h = make(tmp_path, monkeypatch, video_extra={"delete_imgs": True})
+    h.mod.count_frames_on_disk = lambda *a: None  # the folder can no longer be listed
+    text = _text(h.run()[3])
+    assert "Source PNG frames" not in text and "could not be confirmed" in text and "source_frames" not in data(h)
+
+
+def test_salvage_reports_a_known_coverage_discrepancy(tmp_path, monkeypatch):
+    def render(h, root):
+        write_frames(h.outdir)
+        raise ValueError("render broke")
+
+    h = make(tmp_path, monkeypatch, render_hook=render)
+
+    def stitch(**kw):
+        h.video_frames = 2
+        Path(kw["outmp4_path"]).write_bytes(b"v")
+
+    h.mod.ffmpeg_stitch_video = stitch
+    text = _text(h.run()[3])
+    assert "Status: Failed" in text and "Partial video: Created" in text and "2 of 3 saved frames" in text
+
+
+# --------------------------------------------------------------------------- 002: Show video belongs to the current result
+
+def preview_after(tmp_path, monkeypatch, **kw):
+    h = make(tmp_path, monkeypatch, **kw)
+    h.mod.last_vid_data = "PREVIOUS"
+    h.run()
+    return h.mod.last_vid_data
+
+
+def test_successful_generation_publishes_its_own_preview(tmp_path, monkeypatch):
+    assert preview_after(tmp_path, monkeypatch).startswith("<video")
+
+
+def test_salvaged_partial_video_is_playable(tmp_path, monkeypatch):
+    assert preview_after(tmp_path, monkeypatch, render_error=ValueError("x")).startswith("<video")
+    assert preview_after(tmp_path, monkeypatch, name="i", interrupted=True).startswith("<video")
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"video_extra": {"skip_video_creation": True}},
+    {"ffmpeg": RuntimeError("no ffmpeg")},
+    {"ffmpeg": RuntimeError("no ffmpeg"), "interrupted": True},
+    {"ffmpeg": RuntimeError("no ffmpeg"), "render_error": ValueError("render broke")},
+], ids=["skip-video", "stitch-failed", "interrupted", "render-failed"])
+def test_no_video_never_shows_the_previous_one(tmp_path, monkeypatch, kwargs):
+    preview = preview_after(tmp_path, monkeypatch, **kwargs)
+    assert "No video was created for this generation." in preview and "PREVIOUS" not in preview
+
+
+def test_preview_preparation_failure_is_not_the_previous_video(tmp_path, monkeypatch):
+    h = make(tmp_path, monkeypatch)
+    h.mod.last_vid_data = "PREVIOUS"
+
+    def broken(data):
+        raise MemoryError("too big")
+
+    h.mod.b64encode = broken
+    assert "Status: Completed\n" in _text(h.run()[3]) and h.mod.last_vid_data == h.mod.PREVIEW_FAILED
+
+
+@pytest.mark.parametrize("loaded", [False, RuntimeError("bad prompts")], ids=["bad-json", "bad-arguments"])
+def test_rejected_submission_keeps_the_previous_preview(tmp_path, monkeypatch, loaded):
+    h = make(tmp_path, monkeypatch)
+    original = h.mod.process_args
+
+    def process_args(args_dict, i):
+        if isinstance(loaded, Exception):
+            raise loaded
+        return (loaded,) + original(args_dict, i)[1:]
+
+    h.mod.process_args = process_args
+    h.mod.last_vid_data = "PREVIOUS"
+    args_module = sys.modules[PKG + ".args"]
+    args_module.get_component_names = h.mod.get_component_names = lambda: ["custom_settings_file", "override_settings_with_file"]
+    h.mod.run_deforum("job", None, [SimpleNamespace(name="settings.txt")], True)
+    assert h.mod.last_vid_data == "PREVIOUS"
+
+
+# --------------------------------------------------------------------------- 002: coverage in the real engine code, stubbed models
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_engine_sequence_gap_is_not_published(tmp_path, monkeypatch, engine):
+    e, state = Engines(tmp_path, monkeypatch), {}
+    import cv2
+    imwrite, written = cv2.imwrite, []
+
+    def lossy(name, *a):
+        if "interpolated_frames" in str(name):
+            written.append(name)
+            if Path(str(name)).stem.endswith("000000002"):
+                return True  # "written", but no file appears
+        return imwrite(name, *a)
+
+    monkeypatch.setattr(cv2, "imwrite", lossy)
+    old = e.outdir / video_name(engine)
+    old.write_bytes(b"old valid video")
+    assert run_engine(e, engine, state) is None
+    assert type(state["error"]).__name__ == "FrameCoverageError" and "1 of" in str(state["error"]) and e.stitches == []
+    assert old.read_bytes() == b"old valid video" and any(n.startswith("interpolated_frames_") for n in e.folders())
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_engine_truncated_video_never_replaces_a_valid_one(tmp_path, monkeypatch, engine):
+    e, state = Engines(tmp_path, monkeypatch), {}
+    po = sys.modules["deforum_helpers.partial_output"]
+    po.probe_video = lambda path: po.VideoInfo(frames=e.encoded - 1)
+    old = e.outdir / video_name(engine)
+    old.write_bytes(b"old valid video")
+    assert run_engine(e, engine, state) is None
+    assert f"of {e.encoded} interpolated frames" in str(state["error"]) and old.read_bytes() == b"old valid video"
+    assert any(n.startswith("interpolated_frames_") for n in e.folders()) and not list(e.outdir.glob(".*"))
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_engine_unknown_frame_count_keeps_the_frames(tmp_path, monkeypatch, engine):
+    e, state = Engines(tmp_path, monkeypatch), {}
+    po = sys.modules["deforum_helpers.partial_output"]
+    po.probe_video = lambda path: po.VideoInfo()
+    assert run_engine(e, engine, state) and state["frames"] is None and state["expected"] == e.encoded
+    assert any(n.startswith("interpolated_frames_") for n in e.folders())
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_engine_verified_video_discards_frames_as_before(tmp_path, monkeypatch, engine):
+    e, state = Engines(tmp_path, monkeypatch), {}
+    assert run_engine(e, engine, state) and state["frames"] == state["expected"] > 0 and e.folders() == []
+
+
+# --------------------------------------------------------------------------- 002: real FFmpeg
+
+@needs_ffmpeg
+@pytest.mark.parametrize("fps", [10, 23.976, 37.5, 60, 240])
+def test_real_frame_count_matches_at_various_rates(real, fps):
+    """A false mismatch would block a good video, so the metadata must be exact for the rates interpolation produces."""
+    published = real.po.publish_video(real.vau.ffmpeg_stitch_video, str(real.video), expected_frames=20, ffmpeg_location=_ffmpeg(), fps=fps,
+                                      stitch_from_frame=0, stitch_to_frame=999999999, imgs_path=str(real.out / f"{TS}_%09d.png"),
+                                      add_soundtrack="None", audio_path=None, crf=23, preset="ultrafast", srt_path=None)
+    assert published.info.frames == 20
+
+
+def publish_expecting(real, expected, **kw):
+    return real.po.publish_video(real.vau.ffmpeg_stitch_video, str(real.video), expected_frames=expected, ffmpeg_location=_ffmpeg(), fps=10,
+                                 stitch_from_frame=0, stitch_to_frame=999999999, imgs_path=str(real.out / f"{TS}_%09d.png"),
+                                 add_soundtrack=kw.get("add_soundtrack", "None"), audio_path=kw.get("audio_path"), crf=23,
+                                 preset="ultrafast", srt_path=None)
+
+
+@needs_ffmpeg
+def test_real_stitch_stopping_at_a_gap_keeps_the_existing_video(real):
+    publish_expecting(real, 20)
+    before = real.video.read_bytes()
+    (real.out / f"{TS}_{10:09d}.png").unlink()  # FFmpeg ends the input here and still exits successfully
+    with pytest.raises(real.po.FrameCoverageError, match="10 of 19"):
+        publish_expecting(real, 19)
+    with pytest.raises(real.po.FrameCoverageError, match="incomplete"):
+        real.po.require_frame_sequence(str(real.out), f"{TS}_")
+    assert real.video.read_bytes() == before and leftovers(real.out) == []
+
+
+@needs_ffmpeg
+def test_real_short_audio_is_not_mistaken_for_missing_frames(real):
+    published = publish_expecting(real, 20, add_soundtrack="File", audio_path=real.audio(0.5))
+    assert published.stitch.encoded_frames == 20 and published.info.frames < 20  # published under the unchanged -shortest policy
+
+
+@pytest.fixture
+def upscaler(real, monkeypatch, tmp_path):
+    """The real make_upscale_v2 with the ncnn executable replaced by a frame copy."""
+    stub = types.ModuleType("realdeforum.frame_interpolation")
+    stub.clean_folder_name = str
+    sys.modules["realdeforum.frame_interpolation"] = stub
+    import realdeforum.upscaling as up
+    monkeypatch.setattr(up, "check_and_download_realesrgan_ncnn", lambda *a: None)
+    behaviour = SimpleNamespace(fail_after=None)
+
+    def ncnn(cmd, **kw):
+        source, target = Path(cmd[cmd.index("-i") + 1]), Path(cmd[cmd.index("-o") + 1])
+        for n, frame in enumerate(sorted(source.glob("*.png"))):
+            if n == behaviour.fail_after:
+                raise RuntimeError("ncnn crashed")
+            shutil.copy(frame, target / frame.name)
+
+    monkeypatch.setattr(up.subprocess, "run", ncnn)
+
+    def upscale(keep_imgs=True):
+        return up.make_upscale_v2(upscale_factor="x2", upscale_model="m", keep_imgs=keep_imgs, imgs_raw_path=str(real.out), imgs_batch_id=TS,
+                                  deforum_models_path=str(tmp_path), current_user_os="Windows", ffmpeg_location=_ffmpeg(), ffmpeg_crf=23,
+                                  ffmpeg_preset="ultrafast", fps=10, stitch_from_frame=0, stitch_to_frame=20, audio_path=None,
+                                  add_soundtrack="None")
+
+    return SimpleNamespace(run=upscale, ncnn=behaviour, out=real.out)
+
+
+def snapshot(folder):
+    return {p.name: p.read_bytes() for p in folder.iterdir()}
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("keep", [True, False])
+def test_real_upscale_never_touches_an_earlier_directory(upscaler, keep):
+    earlier = upscaler.out / f"{TS}_upscaled"
+    write_frames(earlier, (0, 30))
+    (earlier / "notes.txt").write_bytes(b"keep me")
+    before = snapshot(earlier)
+    first, second = upscaler.run(keep_imgs=keep), upscaler.run(keep_imgs=keep)  # the same output identity twice
+    assert snapshot(earlier) == before and first.info.frames == second.info.frames == 20
+    assert [Path(r.frames_dir).name for r in (first, second)] == ([f"{TS}_upscaled_1", f"{TS}_upscaled_2"] if keep else [f"{TS}_upscaled_1"] * 2)
+    assert all(Path(r.frames_dir).exists() is keep for r in (first, second))
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("done", [0, 7])
+def test_real_failed_upscale_computation_keeps_only_useful_frames(upscaler, done):
+    earlier = upscaler.out / f"{TS}_upscaled"
+    write_frames(earlier, (0,))
+    upscaler.ncnn.fail_after = done
+    with pytest.raises(RuntimeError, match="ncnn crashed"):
+        upscaler.run(keep_imgs=False)
+    owned = upscaler.out / f"{TS}_upscaled_1"
+    assert len(list(earlier.iterdir())) == 1 and not (upscaler.out / f"{TS}_Upscaled_x2.mp4").exists()
+    assert (len(list(owned.iterdir())) == done) if done else not owned.exists()

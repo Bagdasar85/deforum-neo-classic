@@ -16,6 +16,7 @@
 
 import os
 import shutil
+from base64 import b64encode
 import traceback
 import gc
 import torch
@@ -29,7 +30,7 @@ from .async_png_options import get_async_png_option, async_png_disabled_reasons
 from .conditioning_cache import JobConditioningCache, get_conditioning_cache_option
 from .generation_report import conditioning_cache_snapshot, JobTiming, build_report, failure_report, count_produced_frames, save_report_json, api_failure_message, STATUS_COMPLETED, STATUS_INTERRUPTED
 from .output_lifecycle import discard_failed_output
-from .partial_output import find_frame_sequence, probe_video, publish_video, stitch_base_video
+from .partial_output import count_frames_on_disk, discard_frames, find_frame_sequence, probe_video, publish_video, stitch_base_video
 from .postprocess_results import PostResults, CREATED, FAILED, CANCELLED, SKIPPED
 from .job_lifecycle import jobs as job_registry, InterpolationCancelled, GENERATING, SAVING, FINALIZING
 from .wan_options import WAN_MODE, WanDisabledError
@@ -49,8 +50,22 @@ from scripts.deforum_api_models import DeforumJobPhase
 
 # this global param will contain the latest generated video HTML-data-URL info (for preview inside the UI when needed)
 last_vid_data = None
+NO_VIDEO_PREVIEW = "<p class='neo-video-empty'>No video was created for this generation.</p>"
+PREVIEW_FAILED = "<p class='neo-video-empty'>The video was created, but its preview could not be loaded.</p>"
 
 PNG_WRITER_DRAIN_TIMEOUT = 600  # seconds; a drain that times out fails the job instead of reporting success
+
+
+def _publish_preview(path):
+    """Make a video created by the current attempt the Show video content; the file itself is not affected."""
+    global last_vid_data
+    try:
+        with open(path, 'rb') as stream:
+            data_url = f"data:video/mp4;base64, {b64encode(stream.read()).decode()}"
+        last_vid_data = f'<video controls loop><source src="{data_url}" type="video/mp4"></video>'
+    except Exception as e:
+        last_vid_data = PREVIEW_FAILED
+        print(f"{ORANGE}WARNING:{RESET_COLOR} video preview could not be prepared: {e}")
 
 
 def _discard_output(root, job_id, writer_confirmed):
@@ -162,8 +177,9 @@ def _salvage_results(salvage, video_args, writer_safe, frames):
     if salvage is not None and salvage.created:
         outputs.add("partial_video", "Partial video", CREATED)
         outputs.add_mux(salvage.stitch, "partial video")
-        if not salvage.sequence.contiguous:
-            outputs.warn(_gap_warning(salvage.sequence))
+        gap = _coverage_warning(salvage.sequence, salvage.info, salvage.sequence.count)
+        if gap:
+            outputs.warn(gap)
     elif salvage is not None and salvage.error is not None:
         outputs.add("partial_video", "Partial video", FAILED, text="Not created",
                     warning="Partial video could not be created; see the console.")
@@ -191,7 +207,9 @@ def _interpolation_failure(label, stage, error, interrupted):
     cause = error
     while cause is not None and type(cause).__name__ != "FrameIOError":
         cause = cause.__cause__
-    if cause is not None:
+    if type(error).__name__ == "FrameCoverageError":
+        text = f"{label}: {error} Interpolated frames were preserved."
+    elif cause is not None:
         text = f"{label}: an interpolation frame could not be read or written."
     elif stage == "preparation":
         text = f"{label}: interpolation preparation (input frames / model loading) failed."
@@ -200,6 +218,21 @@ def _interpolation_failure(label, stage, error, interrupted):
     else:
         text = f"Interpolated video could not be created ({label})."
     return ("Interpolation after the interrupt failed. " if interrupted else "") + text
+
+
+def _interpolation_coverage(label, status):
+    """Why the interpolated video is not known to contain every prepared frame, or None."""
+    expected, frames = status.get("expected"), status.get("frames")
+    if expected is None or frames is None:
+        return f"{label}: the frame count of the interpolated video could not be verified."
+    if frames == expected:
+        return None
+    stitch = status.get("stitch")
+    if stitch is not None and stitch.audio_requested and stitch.encoded_frames == expected:
+        cause = " because adding the audio ended it early (shortest stream)"
+    else:
+        cause = ""
+    return f"{label}: the video contains {frames} of {expected} interpolated frames{cause}. Interpolated frames were preserved."
 
 
 def _cleanup_sources(args, root, video_args, outputs, interrupted, base_info, mp4_path, sequence, produced_frames):
@@ -211,10 +244,13 @@ def _cleanup_sources(args, root, video_args, outputs, interrupted, base_info, mp
             outputs.warn("Source PNG frames were not deleted: full frame coverage of the video could not be established.")
         else:
             handle_imgs_deletion(vid_path=mp4_path, imgs_folder_path=args.outdir, batch_id=root.timestring)
-            if _count_frames(args, root):
-                outputs.warn("Delete images was requested but the source frames were not removed (see console).")
-    if produced_frames:
-        outputs.source_frames = "preserved" if _count_frames(args, root) else "deleted"
+            remaining = count_frames_on_disk(args.outdir, root.timestring)
+            if remaining == 0:
+                outputs.source_frames = "deleted"
+            else:
+                outputs.warn("Delete images was requested but removal of the source frames could not be confirmed (see console).")
+    if produced_frames and count_frames_on_disk(args.outdir, root.timestring):  # claimed only with evidence on disk
+        outputs.source_frames = "preserved"
 
     if video_args.delete_input_frames and not interrupted:
         folders = [os.path.join(args.outdir, 'inputframes')]
@@ -308,6 +344,11 @@ def _run_deforum(job, *args):
                                                   args=args, root=root, job_id=job_id, writer_confirmed=True)
                 JobStatusTracker().fail_job(job_id, error_type="TERMINAL", message="Invalid settings file.")
                 return None, None, None, failed_html
+
+        # The generation really starts and replaces the displayed result: an earlier video must not be shown as its own.
+        # (A rejected submission returned above and leaves the previous preview alone.)
+        global last_vid_data
+        last_vid_data = NO_VIDEO_PREVIEW
 
         try:  # a failure before the render loop must not leave this job's empty folder behind
             if p is None:
@@ -474,6 +515,8 @@ def _run_deforum(job, *args):
             salvage = _salvage_failed_video(args, root, anim_args, video_args, writer_safe, timing)
             _close_pipeline(p)  # attempted on failure too; never masks job_failure
             salvaged = salvage is not None and salvage.created
+            if salvaged:
+                _publish_preview(salvage.path)
             frames = _count_frames(args, root)
             failed_html = _failed_report_html(timing, f"{type(job_failure).__name__}: {job_failure}", png_writer,
                                               frames=frames, async_writer=async_writer_used, args=args, root=root,
@@ -504,8 +547,6 @@ def _run_deforum(job, *args):
             partial_sequence = None
             report_note = None
             f_location = f_crf = f_preset = real_audio_track = srt_path = None
-
-            from base64 import b64encode
 
             # Delete folder with duplicated imgs from OS temp folder
             shutil.rmtree(root.tmp_deforum_run_duplicated_folder, ignore_errors=True)
@@ -560,13 +601,7 @@ def _run_deforum(job, *args):
                                 warning="Partial video could not be created (FFmpeg error, see console); PNG frames are preserved." if interrupted
                                 else "Video stitching failed. Check FFmpeg and the output directory.")
                 if video_created:
-                    try:  # the in-UI preview only; the published video is not affected
-                        with open(mp4_path, 'rb') as stream:
-                            data_url = f"data:video/mp4;base64, {b64encode(stream.read()).decode()}"
-                        global last_vid_data
-                        last_vid_data = f'<video controls loop><source src="{data_url}" type="video/mp4"></video>'
-                    except Exception as e:
-                        print(f"{ORANGE}WARNING:{RESET_COLOR} video preview could not be prepared: {e}")
+                    _publish_preview(mp4_path)
 
             if video_args.make_gif and not video_args.skip_video_creation and not interrupted:
                 if video_args.store_frames_in_ram:
@@ -582,7 +617,7 @@ def _run_deforum(job, *args):
                         outputs.add("gif", "GIF", FAILED, warning="GIF could not be created.", detail=e)
 
             # Upscale video once generation is done:
-            upscale_failed = False
+            upscaled, upscale_complete = None, False
             if video_args.r_upscale_video and not video_args.skip_video_creation and not interrupted:
                 upscale_label = f"Upscale {video_args.r_upscale_factor}" if getattr(video_args, "r_upscale_factor", None) else "Upscale"
                 if video_args.store_frames_in_ram:
@@ -590,7 +625,7 @@ def _run_deforum(job, *args):
                 else:
                     try:
                         # out mp4 path is defined in make_upscale func
-                        upscaled = make_upscale_v2(upscale_factor = video_args.r_upscale_factor, upscale_model = video_args.r_upscale_model, keep_imgs = video_args.r_upscale_keep_imgs, imgs_raw_path = args.outdir, imgs_batch_id = root.timestring, fps = video_args.fps, deforum_models_path = root.models_path, current_user_os = root.current_user_os, ffmpeg_location=f_location, stitch_from_frame=0, stitch_to_frame=anim_args.max_frames, ffmpeg_crf=f_crf, ffmpeg_preset=f_preset, add_soundtrack = video_args.add_soundtrack ,audio_path=real_audio_track, srt_path=srt_path)
+                        upscaled = make_upscale_v2(upscale_factor = video_args.r_upscale_factor, upscale_model = video_args.r_upscale_model, keep_imgs = True, imgs_raw_path = args.outdir, imgs_batch_id = root.timestring, fps = video_args.fps, deforum_models_path = root.models_path, current_user_os = root.current_user_os, ffmpeg_location=f_location, stitch_from_frame=0, stitch_to_frame=anim_args.max_frames, ffmpeg_crf=f_crf, ffmpeg_preset=f_preset, add_soundtrack = video_args.add_soundtrack ,audio_path=real_audio_track, srt_path=srt_path)
                         if upscaled is None:
                             raise RuntimeError("No upscaled video was produced.")
                         outputs.add("upscale", upscale_label, CREATED)
@@ -598,8 +633,12 @@ def _run_deforum(job, *args):
                         gap = _coverage_warning(sequence, upscaled.info, sequence.total)
                         if gap and sequence.contiguous:  # gaps were already reported for the base video
                             outputs.warn(f"Upscaled video: {gap}")
+                        elif upscaled.info is None or upscaled.info.frames is None:
+                            outputs.warn("Upscaled video: its frame count could not be verified.")
+                        else:
+                            upscale_complete = not gap
                     except Exception as e:
-                        upscale_failed = True
+                        upscaled = None
                         traceback.print_exc()
                         outputs.add("upscale", upscale_label, FAILED, warning="Upscaled video could not be created.", detail=e)
 
@@ -616,17 +655,20 @@ def _run_deforum(job, *args):
             # FRAME INTERPOLATION TIME
             path_to_interpolate = args.outdir
             use_upscaled_images = False
-            if need_to_frame_interpolate and not interrupted and video_args.frame_interpolation_use_upscaled:
-                upscaled_folder_path = os.path.join(args.outdir, f"{root.timestring}_upscaled")
-                if upscale_failed:  # never substitute the original frames for a requested upscaled result
-                    need_to_frame_interpolate = False
-                    outputs.add("interpolation", interp_label, SKIPPED,
-                                warning="Interpolation was skipped: upscaled frames are unavailable because upscaling failed.")
-                elif os.path.exists(upscaled_folder_path) and len(os.listdir(upscaled_folder_path)) > 1:
+            # "Use Upscaled" is a dependency only when this run upscales: a stale checkbox must not reach for old frames.
+            needs_upscaled = bool(need_to_frame_interpolate and not interrupted and video_args.r_upscale_video
+                                  and video_args.frame_interpolation_use_upscaled)
+            interpolation_complete = False
+            if needs_upscaled:
+                frames_dir = upscaled.frames_dir if upscaled is not None else None
+                if frames_dir and sequence.total and find_frame_sequence(frames_dir, root.timestring) == sequence:
                     print(f"Using upscaled images for frame interpolation.")
-                    path_to_interpolate, use_upscaled_images = upscaled_folder_path, True
-                elif video_args.r_upscale_video:
-                    interp_label += " (original frames)"
+                    path_to_interpolate, use_upscaled_images = frames_dir, True
+                else:  # never substitute the original frames for a requested upscaled result
+                    need_to_frame_interpolate = False
+                    reason = "upscaling failed" if upscaled is None else "not every frame was upscaled"
+                    outputs.add("interpolation", interp_label, SKIPPED,
+                                warning=f"Interpolation was skipped: upscaled frames are unavailable because {reason}.")
 
             if need_to_frame_interpolate:
                 print(f"Got a request to *frame interpolate* using {engine}")
@@ -660,10 +702,25 @@ def _run_deforum(job, *args):
                             raise interp_error or interp_status.get("error") or RuntimeError("No interpolated video was produced.")
                         outputs.add("interpolation", interp_label, CREATED)
                         outputs.add_mux(interp_status.get("stitch"), "interpolated video", id_prefix="interpolation_")
+                        coverage = _interpolation_coverage(interp_label, interp_status)
+                        interpolation_complete = coverage is None
+                        if coverage:
+                            print(f"{ORANGE}WARNING:{RESET_COLOR} {coverage}")
+                            outputs.warn(coverage)
                     except Exception as e:
                         warning = _interpolation_failure(interp_label, interp_status.get("stage"), e, interrupted)
                         print(f"{ORANGE}WARNING:{RESET_COLOR} {warning} Source frames are preserved. Actual error: {e}")
                         outputs.add("interpolation", interp_label, FAILED, warning=warning, detail=e)
+
+            # "Keep upscaled images" OFF is applied last, and only when nothing still needs or may need the frames.
+            if upscaled is not None and upscaled.frames_dir and not video_args.r_upscale_keep_imgs:
+                if upscale_complete and (not needs_upscaled or interpolation_complete):
+                    try:
+                        discard_frames(upscaled.frames_dir, root.timestring)
+                    except OSError as e:
+                        print(f"{ORANGE}WARNING:{RESET_COLOR} upscaled frames could not be removed: {e}")
+                else:
+                    print(f"Deforum: upscaled frames were kept for recovery in {upscaled.frames_dir}")
 
             root.initial_info = (root.initial_info or " ") + f"\n The animation is stored in {args.outdir}"
             reset_frames_cache(root)  # cleanup the RAM in any case

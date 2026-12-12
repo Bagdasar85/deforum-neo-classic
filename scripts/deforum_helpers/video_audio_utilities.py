@@ -36,7 +36,7 @@ from pkg_resources import resource_filename
 
 from .general_utils import checksum, clean_gradio_path_strings, debug_print
 from .http_client import get_http_client
-from .partial_output import StitchStatus, verify_video
+from .partial_output import StitchStatus, probe_video, verify_video
 from .rich import console
 
 SUPPORTED_IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "bmp", "webp"]
@@ -319,6 +319,8 @@ def ffmpeg_stitch_video(ffmpeg_location=None, fps=None, outmp4_path=None, stitch
         raise Exception(f'Error stitching frames to video. Actual runtime error:{e}')
     
     status = StitchStatus()
+    encoded = probe_video(outmp4_path)
+    status.encoded_frames = encoded.frames if encoded else None
     add_soundtrack_status = None
     if add_soundtrack != 'None':
         status.audio_requested = True

@@ -14,7 +14,7 @@ from .model.pytorch_msssim import ssim_matlab
 from deforum_helpers.video_audio_utilities import ffmpeg_stitch_video
 from deforum_helpers.general_utils import duplicate_pngs_from_folder
 from deforum_helpers.interpolation_io import FrameIOError, FrameWorkers
-from deforum_helpers.partial_output import claim_dir, discard_cancelled_frames, publish_video
+from deforum_helpers.partial_output import claim_dir, discard_cancelled_frames, publish_video, require_frame_sequence
 
 warnings.filterwarnings("ignore")
 
@@ -277,20 +277,24 @@ def stitch_video(img_batch_id, fps, img_folder_path, audio_path, ffmpeg_location
         add_soundtrack = 'File'
         
     exception_raised = False
+    complete = False  # frames are only discarded once the video is known to contain all of them
     try:
-        published = publish_video(ffmpeg_stitch_video, mp4_path, ffmpeg_location=ffmpeg_location, fps=fps, stitch_from_frame=0, stitch_to_frame=1000000, imgs_path=t, add_soundtrack=add_soundtrack, audio_path=audio_path, crf=f_crf, preset=f_preset, srt_path=srt_path)
+        expected = require_frame_sequence(img_folder_path)
+        published = publish_video(ffmpeg_stitch_video, mp4_path, expected_frames=expected, ffmpeg_location=ffmpeg_location, fps=fps, stitch_from_frame=0, stitch_to_frame=1000000, imgs_path=t, add_soundtrack=add_soundtrack, audio_path=audio_path, crf=f_crf, preset=f_preset, srt_path=srt_path)
+        complete = published.info.frames == expected
         if status is not None:
-            status["stitch"] = published.stitch
+            status.update(stitch=published.stitch, expected=expected, frames=published.info.frames)
     except Exception as e:
         exception_raised = True
         if status is not None:
             status["error"] = e
         print(f"An error occurred while stitching the video: {e}")
 
-    if not exception_raised and not keep_imgs:
+    keep = keep_imgs or not complete
+    if not keep:
         shutil.rmtree(img_folder_path, ignore_errors=True)
 
-    if (keep_imgs and orig_vid_name is not None) or (orig_vid_name is not None and exception_raised is True):
+    if orig_vid_name is not None and keep:
         shutil.move(img_folder_path, grandparent_folder)
 
     return None if exception_raised else mp4_path

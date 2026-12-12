@@ -299,8 +299,11 @@ class Engines:
                 unit()
                 return (a.float() + b.float()) / 2
 
+        self.encoded = None
+
         def stitch(**kw):
             engines.stitches.append(kw)
+            engines.encoded = len(list(Path(kw["imgs_path"]).parent.glob("*.png")))
             Path(kw["outmp4_path"]).write_bytes(b"new video")
             if engines.stitch_error:
                 raise engines.stitch_error
@@ -317,7 +320,7 @@ class Engines:
         monkeypatch.setattr(torch.Tensor, "cuda", lambda self, *a, **k: self)
         import deforum_helpers.frame_interpolation as fi
         import deforum_helpers.partial_output as partial
-        monkeypatch.setattr(partial, "probe_video", lambda path: partial.VideoInfo())
+        monkeypatch.setattr(partial, "probe_video", lambda path: partial.VideoInfo(frames=self.encoded))
         self.fi = fi
 
         self.outdir = tmp_path / "out"
@@ -489,6 +492,7 @@ def test_run_without_cancel_is_unchanged_and_next_job_is_clean(job_harness):
         if len(results) == 1:
             h.registry.request_cancel_interpolation("job")
         interpolated.write_bytes(b"mp4")
+        kw["status"].update(expected=5, frames=5)
         return str(interpolated)
 
     h.mod.process_video_interpolation = interpolate  # an engine that never looks: the note stays truthful

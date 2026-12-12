@@ -15,13 +15,14 @@
 # Contact the authors: https://deforum.github.io/
 
 import os
+from dataclasses import dataclass
 from pathlib import Path
 import shutil
 import time
 import subprocess
 from .frame_interpolation import clean_folder_name
 from .general_utils import duplicate_pngs_from_folder, checksum
-from .partial_output import publish_video
+from .partial_output import claim_dir, discard_frames, publish_video
 from .video_audio_utilities import vid2frames, ffmpeg_stitch_video, extract_number, media_file_has_audio
 from torch.hub import download_url_to_file
 from .rich import console
@@ -137,16 +138,24 @@ def check_and_download_realesrgan_ncnn(models_folder, current_user_os):
     except Exception as e:
         raise Exception(f"Error while downloading {realesrgan_zip_path}. Please download from: {download_url}, and extract its contents into: {models_folder}/realesrgan_ncnn")
 
+@dataclass
+class UpscaleResult:
+    info: object               # VideoInfo of the upscaled video
+    stitch: object             # StitchStatus
+    frames_dir: str = None     # the upscaled frames of this attempt
+
+
 def make_upscale_v2(upscale_factor, upscale_model, keep_imgs, imgs_raw_path, imgs_batch_id, deforum_models_path, current_user_os, ffmpeg_location, ffmpeg_crf, ffmpeg_preset, fps, stitch_from_frame, stitch_to_frame, audio_path, add_soundtrack, srt_path=None):
     # get clean number from 'x2, x3' etc
     clean_num_r_up_factor = extract_number(upscale_factor)
     # set paths
     realesrgan_ncnn_location = os.path.join(deforum_models_path, 'realesrgan_ncnn', 'realesrgan-ncnn-vulkan' + ('.exe' if current_user_os == 'Windows' else ''))
-    upscaled_folder_path = os.path.join(imgs_raw_path, f"{imgs_batch_id}_upscaled")
-    temp_folder_to_keep_raw_ims = os.path.join(upscaled_folder_path, 'temp_raw_imgs_to_upscale')
     out_upscaled_mp4_path = os.path.join(imgs_raw_path, f"{imgs_batch_id}_Upscaled_{upscale_factor}.mp4")
     # download upscaling model if needed
     check_and_download_realesrgan_ncnn(deforum_models_path, current_user_os)
+    # A folder created by this attempt (suffixed when one already exists), so earlier frames are never mixed in or removed.
+    upscaled_folder_path = claim_dir(os.path.join(imgs_raw_path, f"{imgs_batch_id}_upscaled"))
+    temp_folder_to_keep_raw_ims = os.path.join(upscaled_folder_path, 'temp_raw_imgs_to_upscale')
     try:
         # make a folder with only the imgs we need to duplicate so we can call the ncnn with the folder syntax (quicker!)
         duplicate_pngs_from_folder(from_folder=imgs_raw_path, to_folder=temp_folder_to_keep_raw_ims, img_batch_id=imgs_batch_id, orig_vid_name='Dummy')
@@ -169,8 +178,12 @@ def make_upscale_v2(upscale_factor, upscale_model, keep_imgs, imgs_raw_path, img
     finally:
         # delete the duplicated raw imgs
         shutil.rmtree(temp_folder_to_keep_raw_ims, ignore_errors=True)
+        try:
+            os.rmdir(upscaled_folder_path)  # succeeds only when nothing was produced; useful frames stay
+        except OSError:
+            pass
 
     if not keep_imgs:
-        shutil.rmtree(upscaled_folder_path, ignore_errors=True)
-    return published
+        discard_frames(upscaled_folder_path, imgs_batch_id)
+    return UpscaleResult(published.info, published.stitch, upscaled_folder_path)
 # NCNN Upscale section END

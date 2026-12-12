@@ -205,6 +205,8 @@ def on_ui_tabs():
         # Runs once Gradio has delivered (or failed) that callback: only then does Generate become available again.
         generate_event.then(fn=None, inputs=[], outputs=[], _js="() => { deforumAction.callbackSettled(); return []; }",
                             show_progress='hidden')
+        # The new result is now displayed: close a viewer still holding the previous video (Show video reopens the current one).
+        generate_event.then(fn=close_vid, inputs=[], outputs=video_outputs, queue=False, show_progress='hidden', api_name=False)
         
         settings_component_list = [components[name] for name in get_settings_component_names()]
         video_settings_component_list = [components[name] for name in list(DeforumOutputArgs().keys())]
