@@ -1,0 +1,332 @@
+[
+ {
+  "name": "unchanged",
+  "old": "",
+  "new": "",
+  "valid": true
+ },
+ {
+  "name": "stable channel",
+  "old": "\"channel\": \"test\"",
+  "new": "\"channel\": \"stable\"",
+  "valid": true
+ },
+ {
+  "name": "unknown channel",
+  "old": "\"channel\": \"test\"",
+  "new": "\"channel\": \"beta\"",
+  "valid": false
+ },
+ {
+  "name": "schema 2",
+  "old": "\"schema_version\": 1",
+  "new": "\"schema_version\": 2",
+  "valid": false
+ },
+ {
+  "name": "schema as float",
+  "old": "\"schema_version\": 1",
+  "new": "\"schema_version\": 1.0",
+  "valid": false
+ },
+ {
+  "name": "schema as bool",
+  "old": "\"schema_version\": 1",
+  "new": "\"schema_version\": true",
+  "valid": false
+ },
+ {
+  "name": "duplicate key",
+  "old": "\"product\":",
+  "new": "\"product\": \"deforum-neo-classic\",\n  \"product\":",
+  "valid": false
+ },
+ {
+  "name": "duplicate nested key",
+  "old": "\"target\":",
+  "new": "\"target\": \"Forge Neo\",\n    \"target\":",
+  "valid": false
+ },
+ {
+  "name": "duplicate key by escape",
+  "old": "\"product\":",
+  "new": "\"pr\\u006fduct\": \"deforum-neo-classic\",\n  \"product\":",
+  "valid": false
+ },
+ {
+  "name": "unknown key",
+  "old": "\"product\":",
+  "new": "\"extra\": 1,\n  \"product\":",
+  "valid": false
+ },
+ {
+  "name": "unknown nested key",
+  "old": "\"target\":",
+  "new": "\"extra\": 1,\n    \"target\":",
+  "valid": false
+ },
+ {
+  "name": "missing key",
+  "old": "\"channel\": \"test\",",
+  "new": "",
+  "valid": false
+ },
+ {
+  "name": "wrong product",
+  "old": "\"product\": \"deforum-neo-classic\"",
+  "new": "\"product\": \"deforum\"",
+  "valid": false
+ },
+ {
+  "name": "two-digit minor",
+  "old": "\"version\": \"1.039\"",
+  "new": "\"version\": \"1.39\"",
+  "valid": false
+ },
+ {
+  "name": "numeric version",
+  "old": "\"version\": \"1.039\"",
+  "new": "\"version\": 1.039",
+  "valid": false
+ },
+ {
+  "name": "tag mismatch",
+  "old": "\"release_tag\": \"engine-v1.039\"",
+  "new": "\"release_tag\": \"engine-v1.040\"",
+  "valid": false
+ },
+ {
+  "name": "short commit",
+  "old": "f05fa5bdfa40877be66a70112e984bc1456cc03a",
+  "new": "f05fa5bdfa40",
+  "valid": false
+ },
+ {
+  "name": "uppercase commit",
+  "old": "f05fa5bdfa40877be66a70112e984bc1456cc03a",
+  "new": "F05FA5BDFA40877BE66A70112E984BC1456CC03A",
+  "valid": false
+ },
+ {
+  "name": "sha256 commit",
+  "old": "f05fa5bdfa40877be66a70112e984bc1456cc03a",
+  "new": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "valid": true
+ },
+ {
+  "name": "bad manager version",
+  "old": "\"minimum_manager_version\": \"1.001\"",
+  "new": "\"minimum_manager_version\": \"1.1\"",
+  "valid": false
+ },
+ {
+  "name": "other directory",
+  "old": "\"directory_name\": \"sd-forge-deforum\"",
+  "new": "\"directory_name\": \"deforum\"",
+  "valid": false
+ },
+ {
+  "name": "other archive name",
+  "old": "Deforum-Neo-Classic-1.039.zip",
+  "new": "Deforum-Neo-Classic-1.040.zip",
+  "valid": false
+ },
+ {
+  "name": "bad archive hash",
+  "old": "\"sha256\": \"228598fc1218fe508c84a0266b3ff41996fca77be7d75a3783b43d2fdc410c48\"",
+  "new": "\"sha256\": \"abc\"",
+  "valid": false
+ },
+ {
+  "name": "zero archive size",
+  "old": "\"size_bytes\": 3968",
+  "new": "\"size_bytes\": 0",
+  "valid": false
+ },
+ {
+  "name": "huge archive size",
+  "old": "\"size_bytes\": 3968",
+  "new": "\"size_bytes\": 99999999999999999999",
+  "valid": false
+ },
+ {
+  "name": "other target",
+  "old": "\"target\": \"Forge Neo\"",
+  "new": "\"target\": \"A1111\"",
+  "valid": false
+ },
+ {
+  "name": "tested object",
+  "old": "\"tested_configurations\": []",
+  "new": "\"tested_configurations\": [{\"forge\": \"neo\"}]",
+  "valid": true
+ },
+ {
+  "name": "tested string",
+  "old": "\"tested_configurations\": []",
+  "new": "\"tested_configurations\": [\"neo\"]",
+  "valid": false
+ },
+ {
+  "name": "bad file hash",
+  "old": "944b4fb9d2546c66d0fe3a34548e42c3593b42e44f917ba73f532a56f2ac3576",
+  "new": "GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG",
+  "valid": false
+ },
+ {
+  "name": "uppercase file hash",
+  "old": "944b4fb9d2546c66d0fe3a34548e42c3593b42e44f917ba73f532a56f2ac3576",
+  "new": "944B4FB9D2546C66D0FE3A34548E42C3593B42E44F917BA73F532A56F2AC3576",
+  "valid": false
+ },
+ {
+  "name": "negative file size",
+  "old": "\"size_bytes\": 16",
+  "new": "\"size_bytes\": -1",
+  "valid": false
+ },
+ {
+  "name": "exponent file size",
+  "old": "\"size_bytes\": 16",
+  "new": "\"size_bytes\": 1e1",
+  "valid": false
+ },
+ {
+  "name": "oversized file",
+  "old": "\"size_bytes\": 16",
+  "new": "\"size_bytes\": 33554433",
+  "valid": false
+ },
+ {
+  "name": "NaN",
+  "old": "\"size_bytes\": 16",
+  "new": "\"size_bytes\": NaN",
+  "valid": false
+ },
+ {
+  "name": "traversal",
+  "old": "\"path\": \"scripts/deforum_helpers/args.py\"",
+  "new": "\"path\": \"scripts/../args.py\"",
+  "valid": false
+ },
+ {
+  "name": "absolute path",
+  "old": "\"path\": \"README.md\"",
+  "new": "\"path\": \"/README.md\"",
+  "valid": false
+ },
+ {
+  "name": "drive path",
+  "old": "\"path\": \"README.md\"",
+  "new": "\"path\": \"C:/README.md\"",
+  "valid": false
+ },
+ {
+  "name": "backslash",
+  "old": "\"path\": \"scripts/deforum_helpers/args.py\"",
+  "new": "\"path\": \"scripts\\\\args.py\"",
+  "valid": false
+ },
+ {
+  "name": "non-ascii",
+  "old": "\"path\": \"scripts/deforum_helpers/args.py\"",
+  "new": "\"path\": \"scripts/deforum_helpers/\\u0430rgs.py\"",
+  "valid": false
+ },
+ {
+  "name": "trailing dot",
+  "old": "\"path\": \"scripts/deforum_helpers/args.py\"",
+  "new": "\"path\": \"scripts/deforum_helpers/args.py.\"",
+  "valid": false
+ },
+ {
+  "name": "trailing space segment",
+  "old": "\"path\": \"scripts/deforum_helpers/args.py\"",
+  "new": "\"path\": \"scripts/deforum_helpers /args.py\"",
+  "valid": false
+ },
+ {
+  "name": "reserved name",
+  "old": "\"path\": \"scripts/deforum_helpers/args.py\"",
+  "new": "\"path\": \"scripts/deforum_helpers/CON.py\"",
+  "valid": false
+ },
+ {
+  "name": "reserved with space",
+  "old": "\"path\": \"scripts/deforum_helpers/args.py\"",
+  "new": "\"path\": \"scripts/deforum_helpers/lpt1 .py\"",
+  "valid": false
+ },
+ {
+  "name": "not reserved",
+  "old": "\"path\": \"scripts/deforum_helpers/args.py\"",
+  "new": "\"path\": \"scripts/deforum_helpers/args2.py\"",
+  "valid": true
+ },
+ {
+  "name": "case collision",
+  "old": "\"path\": \"scripts/deforum_helpers/args.py\"",
+  "new": "\"path\": \"scripts/Deforum.py\"",
+  "valid": false
+ },
+ {
+  "name": "directory case collision",
+  "old": "\"path\": \"scripts/deforum_helpers/args.py\"",
+  "new": "\"path\": \"scripts/Deforum_Helpers/args.py\"",
+  "valid": false
+ },
+ {
+  "name": "file and directory",
+  "old": "\"path\": \"scripts/deforum_helpers/args.py\"",
+  "new": "\"path\": \"scripts/deforum.py/args.py\"",
+  "valid": false
+ },
+ {
+  "name": "unsorted",
+  "old": "\"path\": \"README.md\"",
+  "new": "\"path\": \"zzz.md\"",
+  "valid": false
+ },
+ {
+  "name": "excluded directory",
+  "old": "\"path\": \"scripts/deforum_helpers/args.py\"",
+  "new": "\"path\": \"scripts/deforum_helpers/args.pyc\"",
+  "valid": false
+ },
+ {
+  "name": "forbidden segment",
+  "old": "\"path\": \"scripts/deforum_helpers/args.py\"",
+  "new": "\"path\": \"scripts/deforum_helpers/tests/args.py\"",
+  "valid": false
+ },
+ {
+  "name": "unexpected root",
+  "old": "\"path\": \"README.md\"",
+  "new": "\"path\": \"NOTES.md\"",
+  "valid": false
+ },
+ {
+  "name": "missing required file",
+  "old": "\"path\": \"style.css\"",
+  "new": "\"path\": \"style2.css\"",
+  "valid": false
+ },
+ {
+  "name": "byte order mark",
+  "old": "",
+  "new": "\ufeff",
+  "valid": false
+ },
+ {
+  "name": "trailing data",
+  "old": "",
+  "new": "",
+  "valid": false
+ },
+ {
+  "name": "leading comment",
+  "old": "",
+  "new": "// comment\n",
+  "valid": false
+ }
+]

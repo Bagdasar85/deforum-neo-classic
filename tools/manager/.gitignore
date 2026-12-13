@@ -1,0 +1,8 @@
+# .NET build outputs and IDE state
+bin/
+obj/
+artifacts/
+TestResults/
+.vs/
+*.user
+*.suo

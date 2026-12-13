@@ -1,0 +1,148 @@
+{
+  "archive": {
+    "filename": "Deforum-Neo-Classic-1.039.zip",
+    "sha256": "228598fc1218fe508c84a0266b3ff41996fca77be7d75a3783b43d2fdc410c48",
+    "size_bytes": 3968
+  },
+  "channel": "test",
+  "compatibility": {
+    "target": "Forge Neo",
+    "tested_configurations": []
+  },
+  "files": [
+    {
+      "path": "LICENSE",
+      "sha256": "944b4fb9d2546c66d0fe3a34548e42c3593b42e44f917ba73f532a56f2ac3576",
+      "size_bytes": 16
+    },
+    {
+      "path": "README.md",
+      "sha256": "3b7e1b68ce7c4215e0c640825935b96af32ff5e68596b3405cf368777d402229",
+      "size_bytes": 18
+    },
+    {
+      "path": "THIRD_PARTY_NOTICES.md",
+      "sha256": "e8fe0de6558c16ea1deae2e9e6dfdd591badb07f8d91790d7fdcdcc01030c471",
+      "size_bytes": 31
+    },
+    {
+      "path": "VERSION",
+      "sha256": "60f0a3e4167ece5ad12cd3b195a95dc5a5c12ee69d076ea5cc02cf93baa3cbd6",
+      "size_bytes": 6
+    },
+    {
+      "path": "assets/neo-classic-overview.png",
+      "sha256": "01d38459eff1aa11b0270e904b391ebcea3b4f0093442124ea54faca1d68b368",
+      "size_bytes": 40
+    },
+    {
+      "path": "docs/README.md",
+      "sha256": "71df29da205d1ee0731faba205254c9affcff5cd1efdb6c307dce7c72d647e02",
+      "size_bytes": 23
+    },
+    {
+      "path": "install.py",
+      "sha256": "94c01b91890da711faa564b6066ef8364be10d470d83ee15049ad9f623693d96",
+      "size_bytes": 19
+    },
+    {
+      "path": "javascript/deforum-hints.js",
+      "sha256": "c9815ae1af084689dc3a30671072ea174032a1315ff767d515efa495b561ddf5",
+      "size_bytes": 36
+    },
+    {
+      "path": "javascript/deforum.js",
+      "sha256": "2f54946e40242a1f098c9201be0eef07b2f0e9098a23a81d36c1fe54125abc10",
+      "size_bytes": 30
+    },
+    {
+      "path": "preload.py",
+      "sha256": "7dbbe5cf035f33eee3024b171fa1992234e30452c8039cf5994b13a7221f1822",
+      "size_bytes": 62
+    },
+    {
+      "path": "requirements-wan.txt",
+      "sha256": "f6f6fdd8bf35fd9829c96e6315cf57d47d91b63f249ed531ec94ab3636f46ee5",
+      "size_bytes": 29
+    },
+    {
+      "path": "requirements.txt",
+      "sha256": "b97e04643f399003189686d49fda6df5b6fb1e0d74e10d06191baf81398c8ad0",
+      "size_bytes": 25
+    },
+    {
+      "path": "scripts/default_settings.txt",
+      "sha256": "5da0391b919fcd2901209d6584a56cdc01e8db5392d671bb827458ad01018da9",
+      "size_bytes": 37
+    },
+    {
+      "path": "scripts/deforum.py",
+      "sha256": "6a5d4fc22ae47f21f0a28fe48f6abaabd3dcd041588870394cd411db501b2a2a",
+      "size_bytes": 60
+    },
+    {
+      "path": "scripts/deforum_extend_paths.py",
+      "sha256": "2831b5ce3ab581a689c4e3b793676999ec189b408a931b83af5a38648d5a2dd2",
+      "size_bytes": 35
+    },
+    {
+      "path": "scripts/deforum_helpers/114763196.jpg",
+      "sha256": "53f9f7baf7452fb266d77ca9f00002d1466ea0ff75456db3b060fe6a418c4736",
+      "size_bytes": 46
+    },
+    {
+      "path": "scripts/deforum_helpers/args.py",
+      "sha256": "05360dc63137e22a73c0f5808890fe1820b4fca222b14ca8ffdee77baf0d4eb8",
+      "size_bytes": 7
+    },
+    {
+      "path": "scripts/deforum_helpers/forge_memory_compat.py",
+      "sha256": "e4afda74f96de5f55b9716224c654c6e548ac3d33bf3fa74f5ca193818e419a8",
+      "size_bytes": 55
+    },
+    {
+      "path": "scripts/deforum_helpers/render.py",
+      "sha256": "9743e637d434b97ab4c4886d3121fd1693c622f6c6415abbf9474c5394ba55f9",
+      "size_bytes": 9
+    },
+    {
+      "path": "scripts/deforum_helpers/run_deforum.py",
+      "sha256": "6f2a9c8683f5df8b2cb42e6c1627dfbdc0adf109836a284a5cc7f5ed3a2a1bf6",
+      "size_bytes": 6
+    },
+    {
+      "path": "scripts/deforum_helpers/settings.py",
+      "sha256": "2e29d680959ed6feab32dd1f61950473bdd64add2faa10b79968916fabc8dedb",
+      "size_bytes": 11
+    },
+    {
+      "path": "scripts/deforum_helpers/src/clipseg/LICENSE",
+      "sha256": "af5953a12942bee121499e7510d5b452290dc4f3294eba66dea525f85d91f1f1",
+      "size_bytes": 52
+    },
+    {
+      "path": "scripts/deforum_helpers/src/clipseg/weights/rd64-uni.pth",
+      "sha256": "593443d03b178344a15b4ee7fce7383da303a665b192cb023d81c36dc8f804d1",
+      "size_bytes": 65
+    },
+    {
+      "path": "scripts/deforum_helpers/ui_overview.py",
+      "sha256": "4207195f776ba8b54b2db1a9d2a4eabd6ca91ae8fe3e2d01c2e40e92d06ef3e0",
+      "size_bytes": 11
+    },
+    {
+      "path": "style.css",
+      "sha256": "b4614ed484ebf0c188b259a97653f93cfc3636ea5438aef567b9abb955e8b487",
+      "size_bytes": 18
+    }
+  ],
+  "installation": {
+    "directory_name": "sd-forge-deforum"
+  },
+  "minimum_manager_version": "1.001",
+  "product": "deforum-neo-classic",
+  "release_tag": "engine-v1.039",
+  "schema_version": 1,
+  "source_commit": "f05fa5bdfa40877be66a70112e984bc1456cc03a",
+  "version": "1.039"
+}
