@@ -6,7 +6,6 @@ it cannot tell who produced the two files.
 """
 import argparse
 import io
-import json
 import re
 import stat
 import struct
@@ -27,14 +26,6 @@ def _require(condition, message):
         raise ReleaseError(message)
 
 
-def _keys(value, expected, where):
-    _require(isinstance(value, dict), f'{where} must be an object')
-    missing = sorted(set(expected) - value.keys())
-    unknown = sorted(value.keys() - set(expected))
-    _require(not missing, f'{where} is missing field(s): {", ".join(missing)}')
-    _require(not unknown, f'{where} has unknown field(s): {", ".join(unknown)[:200]}')
-
-
 def _is_size(value):
     return type(value) is int and value >= 0
 
@@ -43,29 +34,12 @@ def _is_hex(value, *lengths):
     return isinstance(value, str) and len(value) in lengths and re.fullmatch(r'[0-9a-f]+', value) is not None
 
 
-def _unique_object(pairs):
-    result = dict(pairs)
-    _require(len(result) == len(pairs), 'manifest contains a duplicate JSON key')
-    return result
-
-
-def _reject_constant(name):
-    raise ReleaseError(f'manifest contains the non-JSON value {name}')
-
-
 def parse_manifest(data):
     """Parse manifest bytes and check the schema. Returns the manifest dictionary."""
-    _require(len(data) <= rc.MAX_MANIFEST_SIZE, 'manifest exceeds the size limit')
-    try:
-        manifest = json.loads(data.decode('utf-8'), object_pairs_hook=_unique_object,
-                              parse_constant=_reject_constant)
-    except (ValueError, RecursionError) as e:
-        raise ReleaseError(f'manifest is not valid UTF-8 JSON: {e}') from None
-
-    _require(isinstance(manifest, dict), 'manifest must be a JSON object')
+    manifest = rc.load_json_object(data, 'manifest', rc.MAX_MANIFEST_SIZE)
     schema = manifest.get('schema_version')
     _require(type(schema) is int and schema == rc.SCHEMA_VERSION, f'unsupported schema_version: {schema!r}')
-    _keys(manifest, ('schema_version', 'product', 'version', 'channel', 'source_commit', 'release_tag',
+    rc.check_keys(manifest, ('schema_version', 'product', 'version', 'channel', 'source_commit', 'release_tag',
                      'minimum_manager_version', 'installation', 'archive', 'compatibility', 'files'), 'manifest')
     _require(manifest['product'] == rc.PRODUCT, f'wrong product: {manifest["product"]!r}')
     version = manifest['version']
@@ -76,12 +50,12 @@ def parse_manifest(data):
              f'release_tag {manifest["release_tag"]!r} does not match version {version}')
     _require(rc.is_version(manifest['minimum_manager_version']), 'invalid minimum_manager_version')
 
-    _keys(manifest['installation'], ('directory_name',), 'installation')
+    rc.check_keys(manifest['installation'], ('directory_name',), 'installation')
     _require(manifest['installation']['directory_name'] == rc.INSTALL_DIRECTORY,
              f'installation.directory_name must be {rc.INSTALL_DIRECTORY!r}')
 
     archive = manifest['archive']
-    _keys(archive, ('filename', 'sha256', 'size_bytes'), 'archive')
+    rc.check_keys(archive, ('filename', 'sha256', 'size_bytes'), 'archive')
     _require(archive['filename'] == rc.archive_name(version),
              f'archive.filename must be {rc.archive_name(version)!r}')
     _require(_is_hex(archive['sha256'], 64), 'archive.sha256 must be 64 lowercase hex characters')
@@ -89,7 +63,7 @@ def parse_manifest(data):
     _require(archive['size_bytes'] <= rc.MAX_ARCHIVE_SIZE, 'archive.size_bytes exceeds the archive size limit')
 
     compatibility = manifest['compatibility']
-    _keys(compatibility, ('target', 'tested_configurations'), 'compatibility')
+    rc.check_keys(compatibility, ('target', 'tested_configurations'), 'compatibility')
     _require(compatibility['target'] == rc.COMPATIBILITY_TARGET, 'unexpected compatibility.target')
     tested = compatibility['tested_configurations']
     _require(isinstance(tested, list) and all(isinstance(t, dict) for t in tested),
@@ -100,7 +74,7 @@ def parse_manifest(data):
     _require(len(files) <= rc.MAX_ENTRIES, f'files exceeds the limit of {rc.MAX_ENTRIES} entries')
     total = 0
     for entry in files:
-        _keys(entry, ('path', 'size_bytes', 'sha256'), 'files entry')
+        rc.check_keys(entry, ('path', 'size_bytes', 'sha256'), 'files entry')
         _require(isinstance(entry['path'], str), 'files path must be a string')
         _require(_is_size(entry['size_bytes']), f'invalid size_bytes for {entry["path"][:200]!r}')
         _require(entry['size_bytes'] <= rc.MAX_FILE_SIZE, f'{entry["path"][:200]!r} exceeds the file size limit')

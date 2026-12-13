@@ -1,6 +1,7 @@
 """Rules shared by the engine release builder and verifier. Standard library only."""
 import hashlib
 import io
+import json
 import re
 import stat
 import zipfile
@@ -59,6 +60,41 @@ _RESERVED_NAMES = frozenset(
 
 class ReleaseError(Exception):
     """A build or verification failure with a message meant for the operator."""
+
+
+def load_json_object(data, what, limit):
+    """Strict JSON: bounded UTF-8, an object, no duplicate keys, no NaN or Infinity."""
+    if len(data) > limit:
+        raise ReleaseError(f'{what} exceeds the size limit of {limit} bytes')
+
+    def unique(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ReleaseError(f'{what} contains a duplicate JSON key')
+        return result
+
+    def constant(name):
+        raise ReleaseError(f'{what} contains the non-JSON value {name}')
+
+    try:
+        value = json.loads(data.decode('utf-8'), object_pairs_hook=unique, parse_constant=constant)
+    except (ValueError, RecursionError) as e:
+        raise ReleaseError(f'{what} is not valid UTF-8 JSON: {e}') from None
+    if not isinstance(value, dict):
+        raise ReleaseError(f'{what} must be a JSON object')
+    return value
+
+
+def check_keys(value, expected, where):
+    """`value` must be an object with exactly the expected fields."""
+    if not isinstance(value, dict):
+        raise ReleaseError(f'{where} must be an object')
+    missing = sorted(set(expected) - value.keys())
+    unknown = sorted(value.keys() - set(expected))
+    if missing:
+        raise ReleaseError(f'{where} is missing field(s): {", ".join(missing)}')
+    if unknown:
+        raise ReleaseError(f'{where} has unknown field(s): {", ".join(unknown)[:200]}')
 
 
 def is_version(value):

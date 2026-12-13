@@ -2,13 +2,20 @@
 
 Builds the engine package from a committed Git revision and verifies it independently.
 Development tooling only: it is not part of the installed extension, and it never tags,
-uploads, publishes or touches a Forge installation.
+publishes or touches a Forge installation. The builder and verifier work locally; only the
+manual GitHub workflow uploads, and only to a draft release.
+
+Release workflow, update catalog and release procedure: [PUBLISHING.md](PUBLISHING.md).
 
 | File | Purpose |
 |---|---|
 | `build_release.py` | build the ZIP and its manifest |
 | `verify_release.py` | check a ZIP against its manifest, without a Git checkout |
 | `release_common.py` | package policy, limits, path rules, ZIP writer |
+| `update.json` | catalog of published stable releases (currently none) |
+| `validate_update_catalog.py` | check the catalog, offline or against GitHub |
+| `github_releases.py` | GitHub API client: read, create a draft, upload |
+| `release_workflow.py` | steps of the release workflow |
 | `tests/` | focused tests |
 
 ## Requirements

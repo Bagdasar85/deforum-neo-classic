@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "engine": {
+    "latest_version": null,
+    "release_tag": null,
+    "manifest_filename": null
+  },
+  "manager": {
+    "latest_version": null,
+    "minimum_supported_version": null,
+    "release_tag": null,
+    "download_filename": null
+  }
+}
