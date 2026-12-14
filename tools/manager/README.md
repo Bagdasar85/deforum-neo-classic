@@ -1,8 +1,13 @@
 # Neo Classic Manager
 
 A standalone Windows tool that will inspect, install and update Deforum Neo Classic in an existing
-Forge installation. What exists today is its **read-only core** and a diagnostic command line.
-Nothing is installed, downloaded or changed, and there is no graphical interface yet.
+Forge installation. What exists today is its **core** and a diagnostic command line: it inspects an
+installation, checks for releases, and downloads, verifies and unpacks an engine package into a
+temporary folder. **Nothing is installed**, no Forge folder is changed, and there is no graphical
+interface yet.
+
+No stable release has been published yet, so the public update catalog advertises neither the engine
+nor the Manager.
 
 The Manager has its own version (`VERSION` in this folder), independent of the engine's. It is not
 part of the engine package.
@@ -12,9 +17,9 @@ part of the engine package.
 | Path | Content |
 |---|---|
 | `VERSION` | the only place the Manager version is written; the build reads it |
-| `src/NeoClassicManager.Core/` | discovery, identity, manifest, integrity and version logic |
+| `src/NeoClassicManager.Core/` | discovery, identity, integrity, update checks and package preparation |
 | `src/NeoClassicManager.Cli/` | diagnostic command line over the core |
-| `tests/NeoClassicManager.Core.Tests/` | tests on temporary simulated installations |
+| `tests/NeoClassicManager.Core.Tests/` | tests on temporary simulated installations and a simulated GitHub |
 
 ## Build and test
 
@@ -25,32 +30,53 @@ Requires Windows and the .NET 10 SDK (`global.json`). The core and the command l
 dotnet build NeoClassicManager.sln
 dotnet test NeoClassicManager.sln
 dotnet run --project src/NeoClassicManager.Cli -- inspect "<Forge folder>" [--json]
+dotnet run --project src/NeoClassicManager.Cli -- check-updates ["<Forge folder>"]
+dotnet run --project src/NeoClassicManager.Cli -- prepare-package [--keep]
+dotnet run --project src/NeoClassicManager.Cli -- verify-package "<archive>" "<manifest>" [--extract [--keep]]
 dotnet run --project src/NeoClassicManager.Cli -- --version
 ```
 
-The tests create junctions and temporary access-control entries under the temporary folder.
+The tests create junctions and temporary access-control entries under the temporary folder. They use
+a simulated GitHub and never contact the real one.
 
-The manifest tests compare the C# parser with the Python release verifier. After changing the
-release schema or policy in `tools/release`, regenerate or check the fixtures (Python 3.10+, Git):
+The contract tests compare the C# manifest parser, catalog parser and archive verifier with the
+Python release tooling. After changing the release schema, catalog or package format in
+`tools/release`, regenerate or check the fixtures (Python 3.10+, Git):
 
 ```sh
 python tests/NeoClassicManager.Core.Tests/Fixtures/make_manifest_fixtures.py [--check]
+python tests/NeoClassicManager.Core.Tests/Fixtures/make_package_fixtures.py [--check]
 ```
+
+To try preparation without a published release, build a package of the default `test` channel
+(see `tools/release/README.md`) and pass both files to `verify-package ... --extract`.
 
 ## Command line
 
+| Command | What it does |
+|---|---|
+| `inspect` | reports what is installed in a Forge folder; read-only |
+| `check-updates` | reads the catalog and confirms advertised releases; with a folder, compares the installed version |
+| `prepare-package` | downloads, verifies and unpacks the advertised **stable** engine release; there is no switch that lifts the stable requirement |
+| `verify-package` | checks two local files of any channel; `--extract` also unpacks them, marked as local files |
+
 | Exit code | Meaning |
 |---|---|
-| `0` | the folder was inspected; read the report for what was found |
-| `1` | inspection failed: redirected or unreadable path, or cancelled |
+| `0` | done; "no stable release" is a normal result of `check-updates` |
+| `1` | failed or rejected: unreadable path, invalid catalog, release or package, file error, or cancelled |
 | `2` | invalid input: wrong command line, or not an existing directory |
+| `3` | `prepare-package`: there is no stable release this Manager may prepare |
+| `4` | GitHub could not be checked: network, timeout or rate limit |
+
+`prepare-package` and `verify-package --extract` remove their temporary folder before they exit;
+`--keep` leaves it, prints its path, and leaves removing it to you.
 
 `Ready for planning` means only that discovery was unambiguous. It is advisory: anything that
 modifies files later must inspect again immediately before doing so.
 
-## Read-only scope
+## Read-only inspection
 
-The core only reads attributes, directory listings and file contents. It creates nothing, runs no
+Inspection only reads attributes, directory listings and file contents. It creates nothing, runs no
 Git, Python or launch script, imports nothing from the installation and makes no network request.
 It looks only inside the selected folder; it does not search other drives, follow Git worktree
 pointers or scan external model, preset or output folders.
@@ -116,15 +142,103 @@ listed but not opened. Listing stops at 20,000 entries or 32 levels and then say
 Schema 1 as written by `tools/release/build_release.py`. The parser applies the same field, limit,
 path and required-file rules as `verify_release.py`; the Python files are the authority. Two
 differences, both stricter here: a version's major part is limited to nine digits, and JSON nested
-deeper than 256 levels is rejected. The release archive is not read or extracted.
+deeper than 256 levels is rejected.
+
+## Updates
+
+`UpdateChecker` reads `tools/release/update.json` from the `classic-baseline` branch and applies the
+rules of `validate_update_catalog.py` (64 KiB, strict UTF-8, no unknown, missing or duplicate
+fields, exact tag and file names). An unknown schema version is reported separately from a damaged
+catalog. The catalog parser has the nine-digit limit above; JSON nesting is limited to 64 levels.
+
+For an advertised engine the release is looked up by its exact tag, never as "latest". It must be
+published and not a prerelease, hold exactly one manifest and one archive asset of acceptable size,
+and its manifest must be a `stable` manifest of that version. GitHub's size and SHA-256 digest of an
+asset must agree when present (a digest of another form is rejected), and the tag, annotated or not,
+must point to the manifest's source commit. For an advertised Manager only the presence of the
+published executable is checked; **presence is not verification** of its content or publisher.
+
+* The Manager must satisfy both `manager.minimum_supported_version` of the catalog and
+  `minimum_manager_version` of the engine manifest before a package is eligible.
+* Without a readable catalog there is no report, only a failure. If the release cannot be confirmed,
+  an equal version is reported as `RemoteUnverified`, not `UpToDate`.
+* Only an installation with Neo Classic metadata or Git origin is compared. Other or uncertain
+  installations, including one recognized only by `VERSION` and a module, are never called outdated.
+* A newer local version is reported as such; no downgrade is suggested. Modified files are a
+  separate fact from an available update.
+
+## Network
+
+HTTPS GET only, with normal certificate validation, the system proxy, and no token, cookie or
+authentication of any kind. Redirects are not followed automatically: each target is checked first,
+at most five in a row.
+
+| Request | Allowed addresses |
+|---|---|
+| catalog | exactly the catalog file on `raw.githubusercontent.com` |
+| API | `api.github.com/repos/Bagdasar85/deforum-neo-classic/...` |
+| release assets | `github.com/Bagdasar85/deforum-neo-classic/releases/download/...`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com` |
+
+GitHub answers a release download with a 302 to `release-assets.githubusercontent.com` (observed,
+and listed by GitHub among the hosts needed for release assets); `objects.githubusercontent.com` is
+its other documented host. If GitHub moves downloads elsewhere, the Manager refuses them until the
+list is updated. Query strings of signed addresses are never included in messages.
+
+| Limit | Value |
+|---|---|
+| catalog | 15 s |
+| each API request | 20 s |
+| manifest | 20 s |
+| archive | 120 s in total, 30 s without data |
+
+Each time limit covers the response body as well as the headers. Sizes are counted while reading,
+so a missing or wrong `Content-Length` does not lift them. Downloads are not resumed or retried.
+Anonymous GitHub API requests are rate limited (60 per hour); a limit is reported, not worked around.
+
+## Package verification
+
+`EngineArchiveVerifier` follows `verify_release.py`: exact name, size and SHA-256 of the archive;
+one end record, a directory and local records that fill the file with nothing before, between or
+after them; agreeing headers; only stored or deflated entries with no encryption, data descriptor,
+extra field, comment, link or special attribute; exactly the manifest's paths, safe on Windows; and
+for every file its size, CRC-32 and SHA-256, plus the `VERSION` inside. Limits: 32 MiB archive,
+2 MiB manifest, 32 MiB per file, 64 MiB expanded, 2,000 entries, 200-character paths.
+
+Decompression is .NET's `DeflateStream`, which by itself returns the complete output of a stream
+missing its last byte and ignores bytes after its end. The verifier therefore hands it one byte per
+read: a request beyond the last byte means the stream never ended, unread bytes mean something
+follows it. This is the Python verifier's end-of-stream and unused-data check. It relies on how
+`DeflateStream` reads its source, which the contract tests pin; run them after a .NET upgrade.
+
+The Manager never accepts what Python rejects in the contract cases. It is deliberately stricter in
+two, neither of which the release builder writes: a per-entry disk number other than zero, and a
+last directory record whose name length runs past the directory.
+
+**Integrity is not authenticity.** Matching hashes show that the files are the ones the manifest
+describes. There is no signature, so a compromise of both on the release would not be detected, and
+nothing protects against an older catalog being served.
+
+## Temporary files
+
+A package is prepared in `%TEMP%\NeoClassicManager\<random id>\`: the archive, the manifest exactly
+as received, and `verified-content\` with the managed files only. The folder is new for every
+operation and held by a lock file. A download keeps a `.partial` name until its size and hash are
+right. Files are created exclusively, never through a junction or link, and after extraction the
+folder is checked against the manifest again.
+
+On failure or cancellation the operation removes what it created and nothing else: a foreign file
+found there is left, and reported as a cleanup failure. A successful `PreparedPackage` owns the
+folder until it is disposed (or kept). Nothing removes folders left by a process that was killed.
+The verification is a snapshot; installing will have to check what it installs.
 
 ## Not yet implemented
 
-Release catalog and downloads, archive verification and extraction, installation, backup, restore
-and rollback, Forge process checks, settings, localization, the WinForms window, publishing a
-portable executable and self-update.
+Installation, staging beside Forge, preserving user files, backup, restore and rollback, Forge
+process checks, settings, localization, the WinForms window, publishing a portable executable,
+self-update, signing and protection against catalog rollback.
 
-The future WinForms application is to reference `NeoClassicManager.Core` and call
-`InstallationInspector.Inspect` off the UI thread with a cancellation token. Results carry enums and
-`DiagnosticCode` values so that all user-facing text can be localized in the application; `Detail`
-strings are technical and English.
+The future WinForms application is to reference `NeoClassicManager.Core`, call
+`InstallationInspector.Inspect` off the UI thread, and await `UpdateChecker.CheckAsync` and
+`PackageService.PrepareStableAsync` with a cancellation token and an `IProgress<OperationProgress>`.
+Results carry enums (`FailureKind`, `DiagnosticCode`, statuses) so that all user-facing text can be
+localized in the application; `Detail` strings are technical and English.

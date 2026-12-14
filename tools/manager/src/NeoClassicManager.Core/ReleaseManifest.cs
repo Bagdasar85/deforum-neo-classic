@@ -232,6 +232,20 @@ public sealed record ReleaseManifest(
         return null;
     }
 
+    /// <summary>Why a set of names is unsafe or collides on Windows, or null. Shared with the archive check.</summary>
+    internal static string? PathSetProblem(IEnumerable<string> paths)
+    {
+        try
+        {
+            CheckPathSet(paths);
+            return null;
+        }
+        catch (Invalid e)
+        {
+            return e.Message;
+        }
+    }
+
     private static void CheckPathSet(IEnumerable<string> paths)
     {
         var files = new Dictionary<string, string>(StringComparer.Ordinal);

@@ -42,6 +42,7 @@ def tree():
 
 
 def build(files):
+    """(version, archive, manifest) from the real builder."""
     with tempfile.TemporaryDirectory() as repo:
         env = dict(os.environ, GIT_AUTHOR_NAME='fixture', GIT_AUTHOR_EMAIL='fixture@example.invalid',
                    GIT_COMMITTER_NAME='fixture', GIT_COMMITTER_EMAIL='fixture@example.invalid',
@@ -59,7 +60,7 @@ def build(files):
             target.write_bytes(content.encode('ascii'))
         git('add', '-A', '-f')
         git('commit', '-q', '--no-gpg-sign', '-m', 'fixture')
-        return build_artifacts(repo, 'HEAD')[2].decode('ascii')
+        return build_artifacts(repo, 'HEAD')
 
 
 def mutations(text):
@@ -149,7 +150,7 @@ def verdict(text):
 
 def generate():
     files = tree()
-    manifest = build(files)
+    manifest = build(files)[2].decode('ascii')
     cases = [{'name': name, 'old': old, 'new': new, 'valid': verdict(apply(manifest, name, old, new))}
              for name, old, new in mutations(manifest)]
     return {

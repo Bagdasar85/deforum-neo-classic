@@ -4,14 +4,20 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using NeoClassicManager.Core;
 
-// Diagnostic tool for development. Exit codes:
-//   0  the directory was inspected (read the report for what was found)
-//   1  inspection failed: redirected or unreadable path, or cancelled
+// Diagnostic tool for development. Exit codes are listed in tools/manager/README.md.
+//   0  done (read the report for what was found; "no stable release" is a normal result of check-updates)
+//   1  failed or rejected: unreadable path, invalid catalog, release or package, file error, or cancelled
 //   2  invalid input: wrong command line, or not an existing directory
+//   3  prepare-package: there is no stable release this Manager may prepare
+//   4  GitHub could not be checked: network, timeout or rate limit
 const string Usage = """
     Usage: neo-classic-manager-cli inspect <directory> [--json]
+           neo-classic-manager-cli check-updates [<directory>]
+           neo-classic-manager-cli prepare-package [--keep]
+           neo-classic-manager-cli verify-package <archive> <manifest> [--extract [--keep]]
            neo-classic-manager-cli --version
-    Read-only: nothing in the directory is created, changed or executed.
+    Nothing is installed. No Forge directory is created, changed or executed. Packages are
+    prepared below the temporary folder and removed again unless --keep is given.
     """;
 
 Console.OutputEncoding = new UTF8Encoding(false);
@@ -21,13 +27,6 @@ if (args is ["--version"])
     Console.WriteLine(ManagerInfo.Version);
     return 0;
 }
-bool json = args.Length == 3 && args[2] == "--json";
-if (args.Length < 2 || args[0] != "inspect" || (args.Length > 2 && !json))
-{
-    Console.Error.WriteLine(Usage);
-    return 2;
-}
-
 using var cancel = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) =>
 {
@@ -35,37 +34,176 @@ Console.CancelKeyPress += (_, e) =>
     cancel.Cancel();
 };
 
-var report = InstallationInspector.Inspect(args[1], token: cancel.Token);
-
-if (json)
+return args switch
 {
-    var options = new JsonSerializerOptions
+    ["inspect", var directory] => Inspect(directory, json: false),
+    ["inspect", var directory, "--json"] => Inspect(directory, json: true),
+    ["check-updates"] => await CheckUpdates(null),
+    ["check-updates", var directory] => await CheckUpdates(directory),
+    ["prepare-package"] => await PreparePackage(keep: false),
+    ["prepare-package", "--keep"] => await PreparePackage(keep: true),
+    ["verify-package", var archive, var manifest] => VerifyPackage(archive, manifest),
+    ["verify-package", var archive, var manifest, "--extract"] => ExtractPackage(archive, manifest, keep: false),
+    ["verify-package", var archive, var manifest, "--extract", "--keep"] => ExtractPackage(archive, manifest, keep: true),
+    _ => Wrong(),
+};
+
+int Wrong()
+{
+    Console.Error.WriteLine(Usage);
+    return 2;
+}
+
+int Inspect(string directory, bool json)
+{
+    var report = InstallationInspector.Inspect(directory, token: cancel.Token);
+    if (json)
     {
-        WriteIndented = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        Converters = { new JsonStringEnumConverter() },
-    };
-    Console.WriteLine(JsonSerializer.Serialize(report, options));
-}
-else
-{
-    Print(report);
+        var options = new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+            Converters = { new JsonStringEnumConverter() },
+        };
+        Console.WriteLine(JsonSerializer.Serialize(report, options));
+    }
+    else
+    {
+        Print(report);
+    }
+    return InspectionExit(report.Outcome);
 }
 
-return report.Outcome switch
+static int InspectionExit(InspectionOutcome outcome) => outcome switch
 {
     InspectionOutcome.Completed => 0,
     InspectionOutcome.InvalidInput => 2,
     _ => 1,
 };
 
+async Task<int> CheckUpdates(string? directory)
+{
+    InspectionReport? local = null;
+    if (directory is not null)
+    {
+        local = InstallationInspector.Inspect(directory, token: cancel.Token);
+        if (local.Outcome != InspectionOutcome.Completed)
+        {
+            Print(local);
+            return InspectionExit(local.Outcome);
+        }
+    }
+
+    using var transport = new GitHubTransport();
+    var result = await new UpdateChecker(transport).CheckAsync(local, new ConsoleProgress(), cancel.Token);
+    if (result.Value is not { } report) return Fail(result.Failure!);
+
+    var engine = report.Engine;
+    var manager = report.Manager;
+    Console.WriteLine($"Engine:               {Words(engine.Status)}");
+    if (local is not null) Console.WriteLine($"  installed:          {Safe(engine.InstalledVersion ?? "unknown or none")}");
+    Console.WriteLine($"  stable:             {engine.StableVersion ?? "none published"}");
+    if (engine.LocallyModified) Console.WriteLine("  local files:        differ from the local manifest");
+    if (engine.StableVersion is not null)
+        Console.WriteLine($"  can be prepared:    {(engine.EligibleForPreparation ? "yes" : "no")}");
+    if (engine.ReleaseFailure is not null) Console.WriteLine($"  release check:      {FailureText(engine.ReleaseFailure)}");
+    Console.WriteLine($"Manager {manager.CurrentVersion}:        {Words(manager.Status)}");
+    Console.WriteLine($"  stable:             {manager.LatestVersion ?? "none published"}");
+    if (manager.Download is not null) Console.WriteLine($"  download:           {manager.Download}");
+    if (manager.ReleaseFailure is not null) Console.WriteLine($"  release check:      {FailureText(manager.ReleaseFailure)}");
+    if (manager.Download is not null)
+        Console.WriteLine("  A published file is not a verified one: the executable's content and publisher are unchecked.");
+
+    var failures = new[] { engine.ReleaseFailure, manager.ReleaseFailure }
+        .Where(f => f is not null && f.Kind != FailureKind.ManagerTooOld).ToList();
+    return failures.Count == 0 ? 0 : failures.Max(f => ExitFor(f!.Kind));
+}
+
+async Task<int> PreparePackage(bool keep)
+{
+    using var transport = new GitHubTransport();
+    var result = await new PackageService(transport).PrepareStableAsync(new ConsoleProgress(), cancel.Token);
+    return result.Value is { } package ? Report(package, keep) : Fail(result.Failure!);
+}
+
+int VerifyPackage(string archive, string manifest)
+{
+    var result = EngineArchiveVerifier.VerifyFiles(archive, manifest, new ConsoleProgress(), cancel.Token);
+    if (result.Value is not { } verified) return Fail(result.Failure!);
+    Console.WriteLine($"Verified:             {verified.ArchiveFileName}");
+    PrintManifest(verified);
+    Console.WriteLine("Integrity only: this does not authenticate the publisher or make the package installable.");
+    return 0;
+}
+
+int ExtractPackage(string archive, string manifest, bool keep)
+{
+    using var transport = new GitHubTransport(); // unused: local files need no network
+    var result = new PackageService(transport).PrepareLocal(archive, manifest, new ConsoleProgress(), cancel.Token);
+    return result.Value is { } package ? Report(package, keep) : Fail(result.Failure!);
+}
+
+int Report(PreparedPackage package, bool keep)
+{
+    Console.WriteLine($"Prepared:             {package.Manifest.ArchiveFileName}");
+    Console.WriteLine($"  origin:             {(package.Origin == PackageOrigin.LocalFiles
+        ? "local files (not an online installation package)" : "official stable release")}");
+    PrintManifest(package.Manifest);
+    Console.WriteLine($"  extracted files:    {Safe(package.ContentDirectory)}");
+    if (keep)
+    {
+        package.Keep();
+        Console.WriteLine($"Kept. Remove it yourself when done: {Safe(package.WorkDirectory)}");
+        return 0;
+    }
+    if (package.Delete() is { } problem)
+    {
+        Console.Error.WriteLine($"Cleanup failed: {Safe(problem)}");
+        return 1;
+    }
+    Console.WriteLine("Temporary files removed (use --keep to retain them).");
+    return 0;
+}
+
+static void PrintManifest(ReleaseManifest m)
+{
+    Console.WriteLine($"  version:            {m.Version} (channel: {m.Channel})");
+    Console.WriteLine($"  source commit:      {m.SourceCommit}");
+    Console.WriteLine($"  files:              {m.Files.Count}");
+    Console.WriteLine($"  expanded bytes:     {m.Files.Sum(f => f.SizeBytes)}");
+    Console.WriteLine($"  archive sha256:     {m.ArchiveSha256}");
+}
+
+static int ExitFor(FailureKind kind) => kind switch
+{
+    FailureKind.NoStableRelease or FailureKind.ManagerTooOld => 3,
+    FailureKind.NetworkUnavailable or FailureKind.Timeout or FailureKind.RateLimited => 4,
+    _ => 1,
+};
+
+static int Fail(Failure failure)
+{
+    Console.Error.WriteLine(FailureText(failure));
+    if (failure.Kind == FailureKind.UnsupportedCatalogSchema)
+        Console.Error.WriteLine($"A newer Manager is needed: {OfficialRepository.ReleasesPage}");
+    if (failure.CleanupError is not null) Console.Error.WriteLine($"Cleanup failed: {Safe(failure.CleanupError)}");
+    return ExitFor(failure.Kind);
+}
+
+static string FailureText(Failure failure) => $"{failure.Kind}: {Safe(failure.Detail)}"
+    + (failure.RetryAfter is { } at ? $" (retry after {at:yyyy-MM-dd HH:mm:ss} UTC)" : "");
+
+static string Words(Enum value) => string.Concat(value.ToString().Select((c, i) =>
+    i > 0 && char.IsUpper(c) ? " " + char.ToLowerInvariant(c) : c.ToString()));
+
+// Names and metadata come from disk or the network; keep them from driving the terminal.
+static string Safe(string? value) =>
+    value is null ? "-" : string.Concat(value.Select(c => char.IsControl(c) ? '?' : c));
+
 static void Print(InspectionReport report)
 {
     const int shown = 10;
-    // Names and metadata come from disk; keep them from driving the terminal.
-    static string Safe(string? value) =>
-        value is null ? "-" : string.Concat(value.Select(c => char.IsControl(c) ? '?' : c));
     static void Line(string label, object? value, int indent = 0) =>
         Console.WriteLine($"{new string(' ', indent)}{(label + ":").PadRight(22 - indent)}{Safe(value?.ToString())}");
 
@@ -171,3 +309,18 @@ static string Describe(DiagnosticCode code) => code switch
     DiagnosticCode.InventoryIncomplete => "the installation could not be listed completely",
     _ => code.ToString(),
 };
+
+/// <summary>Stages and, for long transfers, occasional counts on standard error.</summary>
+sealed class ConsoleProgress : IProgress<OperationProgress>
+{
+    private OperationStage? _stage;
+
+    public void Report(OperationProgress value)
+    {
+        if (value.Stage == _stage) return;
+        _stage = value.Stage;
+        var size = value.BytesTotal is { } bytes ? $" ({bytes} bytes)"
+            : value.FilesTotal is { } files ? $" ({files} files)" : "";
+        Console.Error.WriteLine($"... {value.Stage}{size}");
+    }
+}

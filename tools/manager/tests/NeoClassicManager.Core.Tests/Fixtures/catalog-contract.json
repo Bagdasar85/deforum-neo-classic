@@ -1,0 +1,222 @@
+[
+ {
+  "name": "committed update.json",
+  "text": "{\n  \"schema_version\": 1,\n  \"engine\": {\n    \"latest_version\": null,\n    \"release_tag\": null,\n    \"manifest_filename\": null\n  },\n  \"manager\": {\n    \"latest_version\": null,\n    \"minimum_supported_version\": null,\n    \"release_tag\": null,\n    \"download_filename\": null\n  }\n}\n",
+  "valid": true
+ },
+ {
+  "name": "no releases",
+  "text": "{\n \"schema_version\": 1,\n \"engine\": {\n  \"latest_version\": null,\n  \"release_tag\": null,\n  \"manifest_filename\": null\n },\n \"manager\": {\n  \"latest_version\": null,\n  \"minimum_supported_version\": null,\n  \"release_tag\": null,\n  \"download_filename\": null\n }\n}",
+  "valid": true
+ },
+ {
+  "name": "engine only",
+  "text": "{\n \"schema_version\": 1,\n \"engine\": {\n  \"latest_version\": \"1.044\",\n  \"release_tag\": \"engine-v1.044\",\n  \"manifest_filename\": \"Deforum-Neo-Classic-1.044.manifest.json\"\n },\n \"manager\": {\n  \"latest_version\": null,\n  \"minimum_supported_version\": null,\n  \"release_tag\": null,\n  \"download_filename\": null\n }\n}",
+  "valid": true
+ },
+ {
+  "name": "manager only",
+  "text": "{\n \"schema_version\": 1,\n \"engine\": {\n  \"latest_version\": null,\n  \"release_tag\": null,\n  \"manifest_filename\": null\n },\n \"manager\": {\n  \"latest_version\": \"1.002\",\n  \"minimum_supported_version\": \"1.001\",\n  \"release_tag\": \"manager-v1.002\",\n  \"download_filename\": \"Neo-Classic-Manager-1.002-win-x64.exe\"\n }\n}",
+  "valid": true
+ },
+ {
+  "name": "both",
+  "text": "{\n \"schema_version\": 1,\n \"engine\": {\n  \"latest_version\": \"1.044\",\n  \"release_tag\": \"engine-v1.044\",\n  \"manifest_filename\": \"Deforum-Neo-Classic-1.044.manifest.json\"\n },\n \"manager\": {\n  \"latest_version\": \"1.002\",\n  \"minimum_supported_version\": \"1.001\",\n  \"release_tag\": \"manager-v1.002\",\n  \"download_filename\": \"Neo-Classic-Manager-1.002-win-x64.exe\"\n }\n}",
+  "valid": true
+ },
+ {
+  "name": "two-digit major",
+  "text": "{\n \"schema_version\": 1,\n \"engine\": {\n  \"latest_version\": \"10.000\",\n  \"release_tag\": \"engine-v10.000\",\n  \"manifest_filename\": \"Deforum-Neo-Classic-10.000.manifest.json\"\n },\n \"manager\": {\n  \"latest_version\": \"12.345\",\n  \"minimum_supported_version\": \"9.999\",\n  \"release_tag\": \"manager-v12.345\",\n  \"download_filename\": \"Neo-Classic-Manager-12.345-win-x64.exe\"\n }\n}",
+  "valid": true
+ },
+ {
+  "name": "zero major",
+  "text": "{\n \"schema_version\": 1,\n \"engine\": {\n  \"latest_version\": \"0.001\",\n  \"release_tag\": \"engine-v0.001\",\n  \"manifest_filename\": \"Deforum-Neo-Classic-0.001.manifest.json\"\n },\n \"manager\": {\n  \"latest_version\": null,\n  \"minimum_supported_version\": null,\n  \"release_tag\": null,\n  \"download_filename\": null\n }\n}",
+  "valid": true
+ },
+ {
+  "name": "leading zero",
+  "text": "{\n \"schema_version\": 1,\n \"engine\": {\n  \"latest_version\": \"01.044\",\n  \"release_tag\": \"engine-v01.044\",\n  \"manifest_filename\": \"Deforum-Neo-Classic-01.044.manifest.json\"\n },\n \"manager\": {\n  \"latest_version\": null,\n  \"minimum_supported_version\": null,\n  \"release_tag\": null,\n  \"download_filename\": null\n }\n}",
+  "valid": false
+ },
+ {
+  "name": "leading zero minimum",
+  "text": "{\n \"schema_version\": 1,\n \"engine\": {\n  \"latest_version\": \"1.044\",\n  \"release_tag\": \"engine-v1.044\",\n  \"manifest_filename\": \"Deforum-Neo-Classic-1.044.manifest.json\"\n },\n \"manager\": {\n  \"latest_version\": \"1.002\",\n  \"minimum_supported_version\": \"01.001\",\n  \"release_tag\": \"manager-v1.002\",\n  \"download_filename\": \"Neo-Classic-Manager-1.002-win-x64.exe\"\n }\n}",
+  "valid": false
+ },
+ {
+  "name": "two-digit minor",
+  "text": "{\n \"schema_version\": 1,\n \"engine\": {\n  \"latest_version\": \"1.44\",\n  \"release_tag\": \"engine-v1.44\",\n  \"manifest_filename\": \"Deforum-Neo-Classic-1.44.manifest.json\"\n },\n \"manager\": {\n  \"latest_version\": null,\n  \"minimum_supported_version\": null,\n  \"release_tag\": null,\n  \"download_filename\": null\n }\n}",
+  "valid": false
+ },
+ {
+  "name": "numeric version",
+  "text": "{\n \"schema_version\": 1,\n \"engine\": {\n  \"latest_version\": 1.044,\n  \"release_tag\": \"engine-v1.044\",\n  \"manifest_filename\": \"Deforum-Neo-Classic-1.044.manifest.json\"\n },\n \"manager\": {\n  \"latest_version\": \"1.002\",\n  \"minimum_supported_version\": \"1.001\",\n  \"release_tag\": \"manager-v1.002\",\n  \"download_filename\": \"Neo-Classic-Manager-1.002-win-x64.exe\"\n }\n}",
+  "valid": false
+ },
+ {
+  "name": "version with space",
+  "text": "{\n \"schema_version\": 1,\n \"engine\": {\n  \"latest_version\": \"1.044 \",\n  \"release_tag\": \"engine-v1.044 \",\n  \"manifest_filename\": \"Deforum-Neo-Classic-1.044 .manifest.json\"\n },\n \"manager\": {\n  \"latest_version\": null,\n  \"minimum_supported_version\": null,\n  \"release_tag\": null,\n  \"download_filename\": null\n }\n}",
+  "valid": false
+ },
+ {
+  "name": "non-ascii digit",
+  "text": "{\n \"schema_version\": 1,\n \"engine\": {\n  \"latest_version\": \"\\u0661.044\",\n  \"release_tag\": \"engine-v\\u0661.044\",\n  \"manifest_filename\": \"Deforum-Neo-Classic-\\u0661.044.manifest.json\"\n },\n \"manager\": {\n  \"latest_version\": null,\n  \"minimum_supported_version\": null,\n  \"release_tag\": null,\n  \"download_filename\": null\n }\n}",
+  "valid": false
+ },
+ {
+  "name": "partial engine null",
+  "text": "{\n \"schema_version\": 1,\n \"engine\": {\n  \"latest_version\": \"1.044\",\n  \"release_tag\": null,\n  \"manifest_filename\": \"Deforum-Neo-Classic-1.044.manifest.json\"\n },\n \"manager\": {\n  \"latest_version\": \"1.002\",\n  \"minimum_supported_version\": \"1.001\",\n  \"release_tag\": \"manager-v1.002\",\n  \"download_filename\": \"Neo-Classic-Manager-1.002-win-x64.exe\"\n }\n}",
+  "valid": false
+ },
+ {
+  "name": "partial manager null",
+  "text": "{\n \"schema_version\": 1,\n \"engine\": {\n  \"latest_version\": \"1.044\",\n  \"release_tag\": \"engine-v1.044\",\n  \"manifest_filename\": \"Deforum-Neo-Classic-1.044.manifest.json\"\n },\n \"manager\": {\n  \"latest_version\": \"1.002\",\n  \"minimum_supported_version\": null,\n  \"release_tag\": \"manager-v1.002\",\n  \"download_filename\": \"Neo-Classic-Manager-1.002-win-x64.exe\"\n }\n}",
+  "valid": false
+ },
+ {
+  "name": "only version null",
+  "text": "{\n \"schema_version\": 1,\n \"engine\": {\n  \"latest_version\": null,\n  \"release_tag\": \"engine-v1.044\",\n  \"manifest_filename\": \"Deforum-Neo-Classic-1.044.manifest.json\"\n },\n \"manager\": {\n  \"latest_version\": \"1.002\",\n  \"minimum_supported_version\": \"1.001\",\n  \"release_tag\": \"manager-v1.002\",\n  \"download_filename\": \"Neo-Classic-Manager-1.002-win-x64.exe\"\n }\n}",
+  "valid": false
+ },
+ {
+  "name": "wrong engine tag",
+  "text": "{\n \"schema_version\": 1,\n \"engine\": {\n  \"latest_version\": \"1.044\",\n  \"release_tag\": \"v1.044\",\n  \"manifest_filename\": \"Deforum-Neo-Classic-1.044.manifest.json\"\n },\n \"manager\": {\n  \"latest_version\": \"1.002\",\n  \"minimum_supported_version\": \"1.001\",\n  \"release_tag\": \"manager-v1.002\",\n  \"download_filename\": \"Neo-Classic-Manager-1.002-win-x64.exe\"\n }\n}",
+  "valid": false
+ },
+ {
+  "name": "other engine tag",
+  "text": "{\n \"schema_version\": 1,\n \"engine\": {\n  \"latest_version\": \"1.044\",\n  \"release_tag\": \"engine-v1.045\",\n  \"manifest_filename\": \"Deforum-Neo-Classic-1.044.manifest.json\"\n },\n \"manager\": {\n  \"latest_version\": \"1.002\",\n  \"minimum_supported_version\": \"1.001\",\n  \"release_tag\": \"manager-v1.002\",\n  \"download_filename\": \"Neo-Classic-Manager-1.002-win-x64.exe\"\n }\n}",
+  "valid": false
+ },
+ {
+  "name": "wrong manifest name",
+  "text": "{\n \"schema_version\": 1,\n \"engine\": {\n  \"latest_version\": \"1.044\",\n  \"release_tag\": \"engine-v1.044\",\n  \"manifest_filename\": \"../x.json\"\n },\n \"manager\": {\n  \"latest_version\": \"1.002\",\n  \"minimum_supported_version\": \"1.001\",\n  \"release_tag\": \"manager-v1.002\",\n  \"download_filename\": \"Neo-Classic-Manager-1.002-win-x64.exe\"\n }\n}",
+  "valid": false
+ },
+ {
+  "name": "manifest url",
+  "text": "{\n \"schema_version\": 1,\n \"engine\": {\n  \"latest_version\": \"1.044\",\n  \"release_tag\": \"engine-v1.044\",\n  \"manifest_filename\": \"https://example.com/m.json\"\n },\n \"manager\": {\n  \"latest_version\": \"1.002\",\n  \"minimum_supported_version\": \"1.001\",\n  \"release_tag\": \"manager-v1.002\",\n  \"download_filename\": \"Neo-Classic-Manager-1.002-win-x64.exe\"\n }\n}",
+  "valid": false
+ },
+ {
+  "name": "wrong manager tag",
+  "text": "{\n \"schema_version\": 1,\n \"engine\": {\n  \"latest_version\": \"1.044\",\n  \"release_tag\": \"engine-v1.044\",\n  \"manifest_filename\": \"Deforum-Neo-Classic-1.044.manifest.json\"\n },\n \"manager\": {\n  \"latest_version\": \"1.002\",\n  \"minimum_supported_version\": \"1.001\",\n  \"release_tag\": \"manager-v9.999\",\n  \"download_filename\": \"Neo-Classic-Manager-1.002-win-x64.exe\"\n }\n}",
+  "valid": false
+ },
+ {
+  "name": "unsafe download name",
+  "text": "{\n \"schema_version\": 1,\n \"engine\": {\n  \"latest_version\": \"1.044\",\n  \"release_tag\": \"engine-v1.044\",\n  \"manifest_filename\": \"Deforum-Neo-Classic-1.044.manifest.json\"\n },\n \"manager\": {\n  \"latest_version\": \"1.002\",\n  \"minimum_supported_version\": \"1.001\",\n  \"release_tag\": \"manager-v1.002\",\n  \"download_filename\": \"..\\\\evil.exe\"\n }\n}",
+  "valid": false
+ },
+ {
+  "name": "minimum newer than latest",
+  "text": "{\n \"schema_version\": 1,\n \"engine\": {\n  \"latest_version\": \"1.044\",\n  \"release_tag\": \"engine-v1.044\",\n  \"manifest_filename\": \"Deforum-Neo-Classic-1.044.manifest.json\"\n },\n \"manager\": {\n  \"latest_version\": \"1.002\",\n  \"minimum_supported_version\": \"1.003\",\n  \"release_tag\": \"manager-v1.002\",\n  \"download_filename\": \"Neo-Classic-Manager-1.002-win-x64.exe\"\n }\n}",
+  "valid": false
+ },
+ {
+  "name": "minimum equals latest",
+  "text": "{\n \"schema_version\": 1,\n \"engine\": {\n  \"latest_version\": \"1.044\",\n  \"release_tag\": \"engine-v1.044\",\n  \"manifest_filename\": \"Deforum-Neo-Classic-1.044.manifest.json\"\n },\n \"manager\": {\n  \"latest_version\": \"1.002\",\n  \"minimum_supported_version\": \"1.002\",\n  \"release_tag\": \"manager-v1.002\",\n  \"download_filename\": \"Neo-Classic-Manager-1.002-win-x64.exe\"\n }\n}",
+  "valid": true
+ },
+ {
+  "name": "schema 2",
+  "text": "{\n \"schema_version\": 2,\n \"engine\": {\n  \"latest_version\": \"1.044\",\n  \"release_tag\": \"engine-v1.044\",\n  \"manifest_filename\": \"Deforum-Neo-Classic-1.044.manifest.json\"\n },\n \"manager\": {\n  \"latest_version\": \"1.002\",\n  \"minimum_supported_version\": \"1.001\",\n  \"release_tag\": \"manager-v1.002\",\n  \"download_filename\": \"Neo-Classic-Manager-1.002-win-x64.exe\"\n }\n}",
+  "valid": false
+ },
+ {
+  "name": "schema 2 with new fields",
+  "text": "{\"schema_version\": 2, \"products\": []}",
+  "valid": false
+ },
+ {
+  "name": "schema as float",
+  "text": "{\n \"schema_version\": 1.0,\n \"engine\": {\n  \"latest_version\": \"1.044\",\n  \"release_tag\": \"engine-v1.044\",\n  \"manifest_filename\": \"Deforum-Neo-Classic-1.044.manifest.json\"\n },\n \"manager\": {\n  \"latest_version\": \"1.002\",\n  \"minimum_supported_version\": \"1.001\",\n  \"release_tag\": \"manager-v1.002\",\n  \"download_filename\": \"Neo-Classic-Manager-1.002-win-x64.exe\"\n }\n}",
+  "valid": false
+ },
+ {
+  "name": "schema as text",
+  "text": "{\n \"schema_version\": \"1\",\n \"engine\": {\n  \"latest_version\": \"1.044\",\n  \"release_tag\": \"engine-v1.044\",\n  \"manifest_filename\": \"Deforum-Neo-Classic-1.044.manifest.json\"\n },\n \"manager\": {\n  \"latest_version\": \"1.002\",\n  \"minimum_supported_version\": \"1.001\",\n  \"release_tag\": \"manager-v1.002\",\n  \"download_filename\": \"Neo-Classic-Manager-1.002-win-x64.exe\"\n }\n}",
+  "valid": false
+ },
+ {
+  "name": "schema as bool",
+  "text": "{\n \"schema_version\": true,\n \"engine\": {\n  \"latest_version\": \"1.044\",\n  \"release_tag\": \"engine-v1.044\",\n  \"manifest_filename\": \"Deforum-Neo-Classic-1.044.manifest.json\"\n },\n \"manager\": {\n  \"latest_version\": \"1.002\",\n  \"minimum_supported_version\": \"1.001\",\n  \"release_tag\": \"manager-v1.002\",\n  \"download_filename\": \"Neo-Classic-Manager-1.002-win-x64.exe\"\n }\n}",
+  "valid": false
+ },
+ {
+  "name": "schema missing",
+  "text": "{\n \n \"engine\": {\n  \"latest_version\": \"1.044\",\n  \"release_tag\": \"engine-v1.044\",\n  \"manifest_filename\": \"Deforum-Neo-Classic-1.044.manifest.json\"\n },\n \"manager\": {\n  \"latest_version\": \"1.002\",\n  \"minimum_supported_version\": \"1.001\",\n  \"release_tag\": \"manager-v1.002\",\n  \"download_filename\": \"Neo-Classic-Manager-1.002-win-x64.exe\"\n }\n}",
+  "valid": false
+ },
+ {
+  "name": "duplicate key",
+  "text": "{\n \"schema_version\": 1, \"schema_version\": 1,\n \"engine\": {\n  \"latest_version\": \"1.044\",\n  \"release_tag\": \"engine-v1.044\",\n  \"manifest_filename\": \"Deforum-Neo-Classic-1.044.manifest.json\"\n },\n \"manager\": {\n  \"latest_version\": \"1.002\",\n  \"minimum_supported_version\": \"1.001\",\n  \"release_tag\": \"manager-v1.002\",\n  \"download_filename\": \"Neo-Classic-Manager-1.002-win-x64.exe\"\n }\n}",
+  "valid": false
+ },
+ {
+  "name": "duplicate nested key",
+  "text": "{\n \"schema_version\": 1,\n \"engine\": {\n  \"latest_version\": \"1.044\",\n  \"release_tag\": \"engine-v1.044\", \"release_tag\": \"engine-v1.044\",\n  \"manifest_filename\": \"Deforum-Neo-Classic-1.044.manifest.json\"\n },\n \"manager\": {\n  \"latest_version\": \"1.002\",\n  \"minimum_supported_version\": \"1.001\",\n  \"release_tag\": \"manager-v1.002\",\n  \"download_filename\": \"Neo-Classic-Manager-1.002-win-x64.exe\"\n }\n}",
+  "valid": false
+ },
+ {
+  "name": "unknown key",
+  "text": "{\n \"schema_version\": 1, \"extra\": 1,\n \"engine\": {\n  \"latest_version\": \"1.044\",\n  \"release_tag\": \"engine-v1.044\",\n  \"manifest_filename\": \"Deforum-Neo-Classic-1.044.manifest.json\"\n },\n \"manager\": {\n  \"latest_version\": \"1.002\",\n  \"minimum_supported_version\": \"1.001\",\n  \"release_tag\": \"manager-v1.002\",\n  \"download_filename\": \"Neo-Classic-Manager-1.002-win-x64.exe\"\n }\n}",
+  "valid": false
+ },
+ {
+  "name": "unknown nested key",
+  "text": "{\n \"schema_version\": 1,\n \"engine\": {\n  \"latest_version\": \"1.044\",\n  \"release_tag\": \"engine-v1.044\", \"url\": \"x\",\n  \"manifest_filename\": \"Deforum-Neo-Classic-1.044.manifest.json\"\n },\n \"manager\": {\n  \"latest_version\": \"1.002\",\n  \"minimum_supported_version\": \"1.001\",\n  \"release_tag\": \"manager-v1.002\",\n  \"download_filename\": \"Neo-Classic-Manager-1.002-win-x64.exe\"\n }\n}",
+  "valid": false
+ },
+ {
+  "name": "missing product",
+  "text": "{\"schema_version\": 1, \"engine\": {\"latest_version\": \"1.044\", \"release_tag\": \"engine-v1.044\", \"manifest_filename\": \"Deforum-Neo-Classic-1.044.manifest.json\"}}",
+  "valid": false
+ },
+ {
+  "name": "product not an object",
+  "text": "{\"schema_version\": 1, \"engine\": null, \"manager\": {\"latest_version\": \"1.002\", \"minimum_supported_version\": \"1.001\", \"release_tag\": \"manager-v1.002\", \"download_filename\": \"Neo-Classic-Manager-1.002-win-x64.exe\"}}",
+  "valid": false
+ },
+ {
+  "name": "root array",
+  "text": "[]",
+  "valid": false
+ },
+ {
+  "name": "empty",
+  "text": "",
+  "valid": false
+ },
+ {
+  "name": "trailing data",
+  "text": "{\n \"schema_version\": 1,\n \"engine\": {\n  \"latest_version\": \"1.044\",\n  \"release_tag\": \"engine-v1.044\",\n  \"manifest_filename\": \"Deforum-Neo-Classic-1.044.manifest.json\"\n },\n \"manager\": {\n  \"latest_version\": \"1.002\",\n  \"minimum_supported_version\": \"1.001\",\n  \"release_tag\": \"manager-v1.002\",\n  \"download_filename\": \"Neo-Classic-Manager-1.002-win-x64.exe\"\n }\n}{}",
+  "valid": false
+ },
+ {
+  "name": "trailing comma",
+  "text": "{\n \"schema_version\": 1,,\n \"engine\": {\n  \"latest_version\": \"1.044\",\n  \"release_tag\": \"engine-v1.044\",\n  \"manifest_filename\": \"Deforum-Neo-Classic-1.044.manifest.json\"\n },\n \"manager\": {\n  \"latest_version\": \"1.002\",\n  \"minimum_supported_version\": \"1.001\",\n  \"release_tag\": \"manager-v1.002\",\n  \"download_filename\": \"Neo-Classic-Manager-1.002-win-x64.exe\"\n }\n}",
+  "valid": false
+ },
+ {
+  "name": "comment",
+  "text": "// c\n{\n \"schema_version\": 1,\n \"engine\": {\n  \"latest_version\": \"1.044\",\n  \"release_tag\": \"engine-v1.044\",\n  \"manifest_filename\": \"Deforum-Neo-Classic-1.044.manifest.json\"\n },\n \"manager\": {\n  \"latest_version\": \"1.002\",\n  \"minimum_supported_version\": \"1.001\",\n  \"release_tag\": \"manager-v1.002\",\n  \"download_filename\": \"Neo-Classic-Manager-1.002-win-x64.exe\"\n }\n}",
+  "valid": false
+ },
+ {
+  "name": "byte order mark",
+  "text": "\ufeff{\n \"schema_version\": 1,\n \"engine\": {\n  \"latest_version\": \"1.044\",\n  \"release_tag\": \"engine-v1.044\",\n  \"manifest_filename\": \"Deforum-Neo-Classic-1.044.manifest.json\"\n },\n \"manager\": {\n  \"latest_version\": \"1.002\",\n  \"minimum_supported_version\": \"1.001\",\n  \"release_tag\": \"manager-v1.002\",\n  \"download_filename\": \"Neo-Classic-Manager-1.002-win-x64.exe\"\n }\n}",
+  "valid": false
+ },
+ {
+  "name": "not a number",
+  "text": "{\n \"schema_version\": NaN,\n \"engine\": {\n  \"latest_version\": \"1.044\",\n  \"release_tag\": \"engine-v1.044\",\n  \"manifest_filename\": \"Deforum-Neo-Classic-1.044.manifest.json\"\n },\n \"manager\": {\n  \"latest_version\": \"1.002\",\n  \"minimum_supported_version\": \"1.001\",\n  \"release_tag\": \"manager-v1.002\",\n  \"download_filename\": \"Neo-Classic-Manager-1.002-win-x64.exe\"\n }\n}",
+  "valid": false
+ },
+ {
+  "name": "unpaired surrogate",
+  "text": "{\n \"schema_version\": 1,\n \"engine\": {\n  \"latest_version\": \"1.044\",\n  \"release_tag\": \"\\ud800\",\n  \"manifest_filename\": \"Deforum-Neo-Classic-1.044.manifest.json\"\n },\n \"manager\": {\n  \"latest_version\": \"1.002\",\n  \"minimum_supported_version\": \"1.001\",\n  \"release_tag\": \"manager-v1.002\",\n  \"download_filename\": \"Neo-Classic-Manager-1.002-win-x64.exe\"\n }\n}",
+  "valid": false
+ }
+]
