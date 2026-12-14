@@ -172,6 +172,26 @@ public sealed class UpdateCheckTests : IDisposable
         Assert.Equal(ManagerUpdateStatus.UpdateRequired, report.Manager.Status);
     }
 
+    [Theory]
+    [InlineData("catalog minimum", EngineVersionStatus.RemoteUnverified)]
+    [InlineData("manifest minimum", EngineVersionStatus.UpToDate)]
+    public async Task ManagerTooOldIsUpToDateOnlyIfTheReleaseWasConfirmed(string what, EngineVersionStatus expected)
+    {
+        _github.PublishEngine(what == "manifest minimum"
+            ? Contract.StableManifest(
+                ("\"minimum_manager_version\": \"1.001\"", "\"minimum_manager_version\": \"1.009\""))
+            : null);
+        if (what == "catalog minimum") _github.PublishManager("1.009", minimum: "1.005", engine: "1.039");
+        var webUi = _tree.Forge();
+        TestTree.Release(webUi);
+
+        var engine = (await Check(webUi)).Value!.Engine;
+
+        Assert.Equal(expected, engine.Status);
+        Assert.Equal(FailureKind.ManagerTooOld, engine.ReleaseFailure?.Kind);
+        Assert.False(engine.EligibleForPreparation);
+    }
+
     [Fact]
     public async Task UnconfirmedReleaseIsNeverUpToDate()
     {

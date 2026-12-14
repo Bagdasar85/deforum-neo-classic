@@ -141,10 +141,10 @@ internal sealed class TestTree : IDisposable
     }
 
     /// <summary>Every object below the base with its attributes, write time and content hash.</summary>
-    public List<string> Snapshot()
+    public List<string> Snapshot(string? root = null)
     {
         var result = new List<string>();
-        var pending = new Stack<DirectoryInfo>([new DirectoryInfo(Base)]);
+        var pending = new Stack<DirectoryInfo>([new DirectoryInfo(root ?? Base)]);
         while (pending.Count > 0)
         {
             foreach (var entry in pending.Pop().EnumerateFileSystemInfos())

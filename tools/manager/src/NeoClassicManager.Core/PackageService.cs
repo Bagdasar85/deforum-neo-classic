@@ -20,15 +20,24 @@ public sealed class PreparedPackage : IDisposable
     private readonly OperationDirectory _operation;
     private bool _finished;
 
-    internal PreparedPackage(OperationDirectory operation, ReleaseManifest manifest, PackageOrigin origin)
+    internal PreparedPackage(
+        OperationDirectory operation, ReleaseManifest manifest, string manifestSha256, PackageOrigin origin)
     {
         _operation = operation;
         Manifest = manifest;
+        ManifestSha256 = manifestSha256;
         Origin = origin;
     }
 
     public ReleaseManifest Manifest { get; }
     public PackageOrigin Origin { get; }
+
+    /// <summary>Of the manifest bytes as received: the identity of this package.</summary>
+    public string ManifestSha256 { get; }
+
+    /// <summary>False once the directory was removed or given up.</summary>
+    internal bool IsOwned => !_finished;
+
     public string WorkDirectory => _operation.Path;
     public string ArchivePath => _operation.FullPath(Manifest.ArchiveFileName);
 
@@ -112,7 +121,8 @@ public sealed class PackageService
             {
                 var archive = EngineArchiveVerifier.ReadLimited(
                     operation.FullPath(manifest.ArchiveFileName), ReleaseManifest.MaxArchiveSize);
-                return Extract(operation, manifest, archive, PackageOrigin.OfficialStableRelease, progress, token);
+                return Extract(operation, manifest, package.ManifestBytes, archive,
+                    PackageOrigin.OfficialStableRelease, progress, token);
             }, token).ConfigureAwait(false);
             operation = null; // now owned by the package
             return Result<PreparedPackage>.Ok(prepared);
@@ -156,7 +166,8 @@ public sealed class PackageService
             operation = OperationDirectory.Create(_root);
             operation.Write(ManifestName(manifest), manifestData, token);
             operation.Write(manifest.ArchiveFileName, archive, token);
-            var prepared = Extract(operation, manifest, archive, PackageOrigin.LocalFiles, progress, token);
+            var prepared = Extract(
+                operation, manifest, manifestData, archive, PackageOrigin.LocalFiles, progress, token);
             operation = null;
             return Result<PreparedPackage>.Ok(prepared);
         }
@@ -208,8 +219,8 @@ public sealed class PackageService
     }
 
     private static PreparedPackage Extract(
-        OperationDirectory operation, ReleaseManifest manifest, byte[] archive, PackageOrigin origin,
-        IProgress<OperationProgress>? progress, CancellationToken token)
+        OperationDirectory operation, ReleaseManifest manifest, byte[] manifestData, byte[] archive,
+        PackageOrigin origin, IProgress<OperationProgress>? progress, CancellationToken token)
     {
         EngineArchiveVerifier.Verify(archive, manifest, manifest.ArchiveFileName,
             (file, content) => operation.Write($"{ContentName}/{file.Path}", content, token), progress, token);
@@ -223,7 +234,8 @@ public sealed class PackageService
             throw new OperationFailedException(FailureKind.IntegrityMismatch,
                 "the extracted files do not match the manifest");
 
-        var package = new PreparedPackage(operation, manifest, origin);
+        var package = new PreparedPackage(
+            operation, manifest, Convert.ToHexStringLower(SHA256.HashData(manifestData)), origin);
         progress?.Report(new(OperationStage.Completed));
         return package;
     }

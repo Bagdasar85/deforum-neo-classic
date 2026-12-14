@@ -130,7 +130,7 @@ internal static class ForgeDiscovery
     }
 
     /// <summary>The portable wrapper is only claimed when its own launcher files are next to "webui".</summary>
-    private static string? FindWrapper(string webUi)
+    internal static string? FindWrapper(string webUi)
     {
         if (!string.Equals(Path.GetFileName(webUi), "webui", StringComparison.OrdinalIgnoreCase)) return null;
         var parent = Path.GetDirectoryName(webUi);

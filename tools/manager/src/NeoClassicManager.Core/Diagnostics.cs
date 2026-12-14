@@ -40,6 +40,33 @@ public enum DiagnosticCode
     ProvenanceConflict,
     VersionMismatch,
     InventoryIncomplete,
+
+    // Installation planning.
+    DiscoveryIncomplete,
+    PathAlias,
+    ExtensionDisabled,
+    PackageUnavailable,
+    PackageChanged,
+    PackageNotStable,
+    ManagerTooOld,
+    DevelopmentOnlyPackage,
+    DowngradeBlocked,
+    VersionUncertain,
+    CompletePreservationRequired,
+    InstallationModified,
+    SettingsPreserved,
+    InstallationChanged,
+    NameCollision,
+    DataRootUnsafe,
+    DataRootOccupied,
+    RecoveryStatePresent,
+    PathOverlap,
+    FileSystemUncertain,
+    UnsupportedFileSystem,
+    DifferentVolume,
+    InsufficientSpace,
+    FreeSpaceUnknown,
+    StorageEstimateUnreliable,
 }
 
 /// <param name="Detail">Technical detail for logs; not intended for localization.</param>

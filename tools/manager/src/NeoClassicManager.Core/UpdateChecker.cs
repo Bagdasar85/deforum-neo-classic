@@ -104,11 +104,13 @@ public sealed class UpdateChecker
 
         bool tooOld = TooOldFor(catalog) is not null;
         Failure? engineFailure = null;
+        bool confirmed = false;
         if (catalog.Engine is { } advertised)
         {
             engineFailure = TooOldFor(catalog) ?? await Confirm(async () =>
             {
                 var package = await _releases.EngineAsync(advertised, progress, token).ConfigureAwait(false);
+                confirmed = true;
                 if (TooOldFor(package.Manifest) is { } old)
                 {
                     tooOld = true;
@@ -121,7 +123,7 @@ public sealed class UpdateChecker
             return Result<UpdateReport>.Failed(new(FailureKind.Cancelled, "cancelled"));
         progress?.Report(new(OperationStage.Completed));
         return Result<UpdateReport>.Ok(new(
-            Engine(catalog.Engine, local, engineFailure),
+            Engine(catalog.Engine, local, engineFailure, confirmed),
             Manager(catalog.Manager, tooOld, managerFailure)));
     }
 
@@ -169,7 +171,9 @@ public sealed class UpdateChecker
             download, failure);
     }
 
-    internal static EngineUpdate Engine(EngineRelease? advertised, InspectionReport? local, Failure? failure)
+    /// <param name="confirmed">The advertised release was looked up and found as described.</param>
+    internal static EngineUpdate Engine(
+        EngineRelease? advertised, InspectionReport? local, Failure? failure, bool confirmed)
     {
         var (status, installed, modified) = Local(local);
         if (advertised is null)
@@ -181,7 +185,7 @@ public sealed class UpdateChecker
             var stable = ProductVersion.Parse(advertised.Version);
             status = mine < stable ? EngineVersionStatus.UpdateAvailable
                 : mine > stable ? EngineVersionStatus.LocalNewerThanStable
-                : failure is null or { Kind: FailureKind.ManagerTooOld } ? EngineVersionStatus.UpToDate
+                : confirmed ? EngineVersionStatus.UpToDate
                 : EngineVersionStatus.RemoteUnverified;
         }
         return new(status.Value, installed, advertised.Version, modified, failure is null, failure);

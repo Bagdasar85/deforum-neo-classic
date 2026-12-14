@@ -226,11 +226,14 @@ public sealed record ReleaseManifest(
         {
             if (segment is "" or "." or "..") return "empty, \".\" or \"..\" segment";
             if (SafeFileSystem.IsAmbiguousName(segment)) return "segment ends with a dot or space";
-            if (ReservedNames.Contains(segment.Split('.')[0].TrimEnd(' ').ToUpperInvariant()))
-                return "reserved Windows device name";
+            if (IsReservedName(segment)) return "reserved Windows device name";
         }
         return null;
     }
+
+    /// <summary>A device name, with or without an extension.</summary>
+    internal static bool IsReservedName(string segment) =>
+        ReservedNames.Contains(segment.Split('.')[0].TrimEnd(' ').ToUpperInvariant());
 
     /// <summary>Why a set of names is unsafe or collides on Windows, or null. Shared with the archive check.</summary>
     internal static string? PathSetProblem(IEnumerable<string> paths)
